@@ -1,7 +1,6 @@
 #pragma once
-#include "image/image_processing.h"
+#include "image/decoded_frame.h"
 #include "profiling/trace.h"
-#include "video/frame_stabilizer.h"
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -14,19 +13,6 @@
 #include <vector>
 
 namespace yolo::live {
-double nowMs();
-// sequence 标识源帧；timestamp_ms 进入本机单调时钟域，用于异步关联、预测和延迟。
-// raw_timestamp_ms 保留原驱动/夹具时间，不直接与本机完成时间相减。
-struct Stamp {
-    int64_t sequence = 0;
-    double timestamp_ms = 0, raw_timestamp_ms = 0;
-    uint32_t flags = 0;
-    std::string clock = "host_monotonic";
-    uint64_t frame_id = 0, dispatch = 0;
-    double arrival_ms = 0;
-    // 不限速回放会提前读到未来的媒体帧，此时端到端耗时从实际到达时间起算。
-    double latencyOrigin(bool unpaced) const { return unpaced ? arrival_ms : timestamp_ms; }
-};
 struct PacketStorage;
 struct EncodedFrame {
     // 帧持有压缩池槽的共享引用，解码完成前阻止生产者把该槽写成下一包。
@@ -45,14 +31,6 @@ public:
 
 private:
     std::vector<std::shared_ptr<PacketStorage>> slots_;
-};
-struct DecodedFrame {
-    // MPP 路径：image.owner 持有 Surface 帧租约，image.dma 只负责底层分配存活。
-    // 下游必须同时保留 owner，不能只留下 FD/Mat，否则输出池可能提前重写这一帧。
-    Nv12FrameView image;
-    Stamp stamp;
-    double decode_ms = 0;
-    StabilizationInfo stabilization;
 };
 // 有界队列支持竞争消费。满队列时 FIFO 阻塞生产者，替换策略释放最旧等待项。
 // take() 把描述/租约移交给一个消费者；旧等待项被替换不影响已经取走的在途帧。
@@ -160,7 +138,10 @@ public:
     virtual nlohmann::json counters() const = 0; // 采集生产者 join 后再读取，避免与计数写入竞争。
 };
 std::unique_ptr<FrameSource> cameraSource(const std::string& device);
-std::unique_ptr<FrameSource> replaySource(const std::filesystem::path& manifest, bool paced = true);
+// A shared epoch preserves capture offsets between manifests on a common recorded clock.
+struct ReplayClock { double host_start_ms, source_origin_ms; };
+std::unique_ptr<FrameSource> replaySource(const std::filesystem::path& manifest, bool paced = true,
+                                          std::optional<ReplayClock> clock = {});
 
 // 同一实例只由解码线程调用；MPP 按配置预分配 Surface，同步确认解码后发布共享 NV12。
 // 对象析构先停止/销毁 MPP Context；仍被消费者租用的 Surface 可独立延长存活期。

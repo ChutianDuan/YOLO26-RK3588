@@ -1,4 +1,4 @@
-#include "camera/live_media.h"
+#include "camera/common/live_media.h"
 #include "image/dma_buffer.h"
 #include "image/mpp_dma_buffer.h"
 #include "profiling/trace.h"
@@ -25,11 +25,6 @@
 
 namespace yolo::live {
 using Json = nlohmann::json;
-double nowMs() {
-    timespec ts{};
-    if (clock_gettime(CLOCK_MONOTONIC, &ts)) throw std::runtime_error("CLOCK_MONOTONIC failed");
-    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
-}
 namespace {
 void check(MPP_RET rc, const char* operation) {
     if (rc != MPP_OK) throw std::runtime_error(std::string(operation) + ": " + std::to_string(rc));
@@ -286,7 +281,8 @@ private:
 };
 class ReplaySource final : public FrameSource {
 public:
-    ReplaySource(const std::filesystem::path& path, bool paced) : directory_(path.parent_path()), stream_(path), paced_(paced) {
+    ReplaySource(const std::filesystem::path& path, bool paced, std::optional<ReplayClock> clock)
+        : directory_(path.parent_path()), stream_(path), paced_(paced), clock_(clock) {
         std::string line;
         if (!std::getline(stream_, line)) throw std::runtime_error("empty replay manifest");
         metadata_ = Json::parse(line);
@@ -307,7 +303,8 @@ public:
         if (!count_) { base_ = stamp.timestamp_ms; start_ = nowMs(); }
         last_original_ = stamp.timestamp_ms; last_sequence_ = stamp.sequence;
         // 将夹具相对时间平移到本机 CLOCK_MONOTONIC，保留源帧间隔，模拟实时到达。
-        stamp.timestamp_ms = start_ + stamp.timestamp_ms - base_;
+        stamp.timestamp_ms = clock_ ? clock_->host_start_ms + (stamp.timestamp_ms - clock_->source_origin_ms)
+                                    : start_ + (stamp.timestamp_ms - base_);
         stamp.clock = "replay_monotonic";
         if (paced_) while (!stop.load() && nowMs() < stamp.timestamp_ms)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -344,6 +341,7 @@ private:
     std::unique_ptr<PacketPool> pool_;
     Json metadata_;
     bool paced_;
+    std::optional<ReplayClock> clock_;
     double base_ = 0, start_ = 0, last_original_ = 0;
     int64_t last_sequence_ = -1;
     uint64_t count_ = 0, bytes_ = 0;
@@ -352,8 +350,9 @@ private:
 std::unique_ptr<FrameSource> cameraSource(const std::string& device) {
     auto source = std::make_unique<CameraSource>(); source->initialize(device); return source;
 }
-std::unique_ptr<FrameSource> replaySource(const std::filesystem::path& manifest, bool paced) {
-    return std::make_unique<ReplaySource>(manifest, paced);
+std::unique_ptr<FrameSource> replaySource(const std::filesystem::path& manifest, bool paced,
+                                         std::optional<ReplayClock> clock) {
+    return std::make_unique<ReplaySource>(manifest, paced, clock);
 }
 
 class MjpegDecoder::Impl {

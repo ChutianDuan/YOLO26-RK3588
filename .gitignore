@@ -30,4 +30,4 @@ __pycache__/
 /yolo_run.before-*.tar.gz
 
 # Conversion-host artifacts; the board loads the RKNN files
-/yolo_model_rknn/*.onnx
+/yolo_model_rknn/**/*.onnx

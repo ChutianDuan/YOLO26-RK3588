@@ -1,7 +1,7 @@
 # YOLO26 one2one split outputs: boxes[1,4,8400], scores[1,80,8400].
 # Paths are relative to this config. Explicit --model overrides model_path.
-model_path: ../../yolo_model_rknn/yolo26s_coco_fp16.rknn
-labels_path: ../../yolo_model_rknn/yolo26s_coco_classes.json
+model_path: ../../yolo_model_rknn/yolo26s_coco/yolo26s_coco_fp16.rknn
+labels_path: ../../yolo_model_rknn/yolo26s_coco/yolo26s_coco_classes.json
 input_width: 640
 input_height: 640
 num_classes: 80

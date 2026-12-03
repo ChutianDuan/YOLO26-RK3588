@@ -1,7 +1,7 @@
 #pragma once
 #include <csignal>
 #include <functional>
-#include "camera/live_media.h"
+#include "camera/common/live_media.h"
 #include "config/app_config.h"
 
 namespace yolo::live {

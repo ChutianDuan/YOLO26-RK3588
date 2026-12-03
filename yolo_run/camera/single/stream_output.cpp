@@ -1,4 +1,4 @@
-#include "camera/stream_output.h"
+#include "camera/single/stream_output.h"
 #include "image/mpp_dma_buffer.h"
 #include "image/dma_buffer.h"
 #include "image/frame_lease.h"

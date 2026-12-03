@@ -10,6 +10,11 @@
 
 namespace yolo {
 
+struct DetectionMatch {
+    int track_id;
+    size_t detection_index;
+};
+
 struct TimedTrackState {
     TrackedDetection track;
     std::array<float, 8> mean{}; // velocities per second
@@ -45,7 +50,8 @@ class ByteTracker {
 public:
     ByteTracker();
     TrackerSnapshot updateAt(const std::vector<Detection>& detections,
-                             int64_t sequence, double timestamp_ms);
+                             int64_t sequence, double timestamp_ms,
+                             std::vector<DetectionMatch>* matches = nullptr);
 
     std::vector<TrackedDetection> update(const std::vector<Detection>& detections);
     // Observations on the same accepted source frame share one prediction/tick.
@@ -81,6 +87,7 @@ private:
         int tracklet_len = 0;
         double last_match_ms = 0;
         int64_t last_detection_sequence = -1;
+        size_t detection_index = 0;
     };
 
     struct Match {

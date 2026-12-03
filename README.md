@@ -16,13 +16,14 @@ bash scripts/dev.sh build
 ./yolo_run/build-rk3588/camera_live --help
 ```
 
-## 四个运行入口
+## 运行入口
 
 | 程序 | 输入 | 默认模型与行为 |
 |---|---|---|
 | `yolo_run` | 本地图片或视频 | 交通 10 类，800×608 FP16。视频异步检测目标为 4 FPS，中间帧使用 LK 和 ByteTrack。 |
 | `camera_run` | USB YUYV，800×600，请求 15 FPS | 交通 INT8，V4L2 DMA-BUF 采集，单 Context 逐帧检测，可保存快照。 |
 | `camera_live` | USB MJPEG，800×600，请求 30 FPS；也支持 JPEG 序列回放 | 交通 INT8，MPP 解码，三个独立单核 Context，ByteTrack/Kalman 跟踪。防抖和本地预览默认开启，推流默认关闭。 |
+| `camera_multi_live` | 两台 USB MJPEG 摄像头或两路同步回放 | COCO640 INT8 双路检测，OSNet FP16 行人跨镜头关联。[启动与验收](yolo_run/deploy/DUAL_CAMERA.md) |
 | `yolo_multi` | 1～4 路本地视频 | 交通 INT8，三个单核 Worker 轮询各路就绪帧。各路独立跟踪、预测和输出。 |
 
 以下命令从仓库根目录运行，使用系统动态库。每次运行用 `mktemp -d` 新建结果目录。摄像头默认按 USB 设备的持久名称打开；用 `v4l2-ctl --list-devices` 查看本机节点，必要时给摄像头命令加 `--device /dev/videoN`。
@@ -64,7 +65,7 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/yolo_multi \
 
 ### 模型、坐标与缓冲区
 
-交通模型使用 800×608 输入、10 类标签。COCO 双输出模型使用 640×640 输入、80 类标签。切换到 COCO 时传 `--config yolo_run/config/camera_coco640.yaml`，默认加载 FP16。再传 `--model yolo_model_rknn/yolo26s_coco_int8.rknn` 可换用 INT8。配置内的路径相对配置文件解析，命令行模型路径相对当前目录解析。
+交通模型使用 800×608 输入、10 类标签。COCO 双输出模型使用 640×640 输入、80 类标签。切换到 COCO 时传 `--config yolo_run/config/camera_coco640.yaml`，默认加载 FP16。再传 `--model yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn` 可换用 INT8。配置内的路径相对配置文件解析，命令行模型路径相对当前目录解析。各精度版本和输入输出接口见 [模型目录](yolo_model_rknn/README.md)。
 
 以 COCO 为例，RGA 将 800×600 的画布缩放为 640×480，上下各补 80 行，填充值为 114。RKNN 接收 RGB UINT8 NHWC，归一化已在模型中配置。C++ 根据 tensor 属性识别 `boxes[1,4,8400]` 和 `scores[1,80,8400]`，执行两阶段 TopK，最多保留 300 项，再将坐标映回画布。此引擎使用双输出权重，单输出 e2e 权重的接口不同。
 
@@ -121,7 +122,7 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live \
 out=$(mktemp -d)
 for rep in 1 2 3; do
   env -u LD_LIBRARY_PATH -u LD_PRELOAD taskset -c 4-7 ./yolo_run/build-rk3588/camera_live \
-    --config yolo_run/config/camera_coco640.yaml --model yolo_model_rknn/yolo26s_coco_int8.rknn \
+    --config yolo_run/config/camera_coco640.yaml --model yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn \
     --preview off --stream off --stabilize on --core-masks 1,2 \
     --queue-policy latest --infer-depth 1 --surface-count 8 --packet-fifo on \
     --warmup-seconds 10 --benchmark-seconds 60 \

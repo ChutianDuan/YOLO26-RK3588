@@ -1,4 +1,4 @@
-#include "camera/v4l2_camera.h"
+#include "camera/single/v4l2_camera.h"
 #include "image/dma_buffer.h"
 #include <algorithm>
 #include <array>

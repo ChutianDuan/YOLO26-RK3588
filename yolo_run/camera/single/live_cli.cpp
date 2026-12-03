@@ -1,5 +1,5 @@
-#include "camera/live_media.h"
-#include "camera/live_pipeline.h"
+#include "camera/common/live_media.h"
+#include "camera/single/live_pipeline.h"
 #include "profiling/trace.h"
 #include <charconv>
 #include <cmath>
@@ -83,7 +83,7 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
         if (args.count("--model"))
             config.model_path = std::filesystem::absolute(args.at("--model")).lexically_normal().string();
         else if (!args.count("--config"))
-            config.model_path = std::string(YOLO_SOURCE_DIR) + "/../yolo_model_rknn/yolo26s_800x608_int8.rknn";
+            config.model_path = std::string(YOLO_SOURCE_DIR) + "/../yolo_model_rknn/yolo26s_800x608/yolo26s_800x608_int8.rknn";
         validateConfig(config);
         if (!config.use_letterbox)
             throw std::runtime_error("camera_live requires letterbox");

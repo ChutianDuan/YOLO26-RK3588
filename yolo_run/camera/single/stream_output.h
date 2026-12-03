@@ -1,5 +1,5 @@
 #pragma once
-#include "camera/live_media.h"
+#include "camera/common/live_media.h"
 #include <functional>
 #include <vector>
 

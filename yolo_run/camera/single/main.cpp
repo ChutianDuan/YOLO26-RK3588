@@ -1,4 +1,4 @@
-#include "camera/v4l2_camera.h"
+#include "camera/single/v4l2_camera.h"
 #include "image/dma_buffer.h"
 #include "metrics/run_stats.h"
 #include "model/yolo_engine.h"
@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
         if (args.count("--model"))
             config.model_path = std::filesystem::absolute(args.at("--model")).lexically_normal().string();
         else if (!args.count("--config"))
-            config.model_path = std::string(YOLO_SOURCE_DIR) + "/../yolo_model_rknn/yolo26s_800x608_int8.rknn";
+            config.model_path = std::string(YOLO_SOURCE_DIR) + "/../yolo_model_rknn/yolo26s_800x608/yolo26s_800x608_int8.rknn";
         validateConfig(config);
         if (!config.use_letterbox)
             throw std::runtime_error("camera requires letterbox");

@@ -44,6 +44,7 @@ struct Detection {
     int class_id = -1;
     float score = 0;
     float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    float visible_fraction = 1;
 };
 struct TrackedDetection {
     int track_id = -1;
@@ -56,5 +57,6 @@ struct InferResult {
     double infer_ms = 0;
     double postprocess_ms = 0;
     double queue_wait_ms = 0;
+    double input_bind_ms = 0, rknn_run_ms = 0, output_get_ms = 0;
 };
 }  // namespace yolo

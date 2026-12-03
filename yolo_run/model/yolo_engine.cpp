@@ -247,6 +247,7 @@ public:
             else
                 copyInput(input.dma);
             bind.end();
+            const auto bound = std::chrono::steady_clock::now();
             rknn_run_extend run{};
             run.timeout_ms = config.inference_timeout_ms;
             run.fence_fd = -1;
@@ -255,21 +256,26 @@ public:
             trace::Scope running(trace::Run);
             check(rknn_run(context.value, &run), "rknn_run");
             running.end();
+            const auto ran = std::chrono::steady_clock::now();
             trace::Scope get(trace::OutputGet);
             check(rknn_outputs_get(context.value, 2, outputs.data(), nullptr), "rknn_outputs_get");
             get.end();
+            const auto got = std::chrono::steady_clock::now();
             device_pending = false;
 
             // 2. 设备已完成，但输出包装和当前输入租约继续覆盖后处理。
             OutputLease lease{context.value, outputs};
             InferResult result;
             result.frame_index = frame_index;
-            result.infer_ms = elapsed(start);
+            result.infer_ms = std::chrono::duration<double, std::milli>(got - start).count();
+            result.input_bind_ms = std::chrono::duration<double, std::milli>(bound - start).count();
+            result.rknn_run_ms = std::chrono::duration<double, std::milli>(ran - bound).count();
+            result.output_get_ms = std::chrono::duration<double, std::milli>(got - ran).count();
             const auto post = std::chrono::steady_clock::now();
             // 输入模型的 boxes/scores 已由 Runtime 转为 FP32，后处理只做筛选和坐标恢复。
             trace::Scope cpu(trace::Postprocess);
             result.detections = decodeYolo26(buffers[boxes_index].data(), buffers[scores_index].data(),
-                                           attrs[boxes_index].dims[2], input, config);
+                                           attrs[boxes_index].dims[2], input, config, &postprocess_scratch);
             cpu.end();
             result.postprocess_ms = elapsed(post);
             NpuPerformance collected;
@@ -305,6 +311,7 @@ public:
         }
     }
     std::vector<uint8_t> upload;
+    YoloPostprocessScratch postprocess_scratch;
     AppConfig config;
     const bool collect_performance;
     rknn_sdk_version version{};

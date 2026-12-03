@@ -18,8 +18,9 @@ cd /home/yolo/yolo_run
 | 入口 | 默认配置与行为 | 专题 |
 |---|---|---|
 | `yolo_run` | `config.yaml`，800×608、10 类 FP16；文件视频异步检测、LK/ByteTrack | [源码学习路线](../学习路线.md) |
-| `camera_run` | 不传 `--config` 时使用 800×608 INT8；YUYV 800×600/15 FPS、DMA-BUF、逐帧检测 | [采集实现](camera/v4l2_camera.cpp) |
-| `camera_live` | 不传 `--config` 时使用 INT8；`config/camera_live.json` 选择 split；MJPEG/MPP、防抖/预览默认开、推流默认关 | [实时流水线](camera/live_pipeline.cpp) |
+| `camera_run` | 不传 `--config` 时使用 800×608 INT8；YUYV 800×600/15 FPS、DMA-BUF、逐帧检测 | [采集实现](camera/single/v4l2_camera.cpp) |
+| `camera_live` | 不传 `--config` 时使用 INT8；`config/camera_live.json` 选择 split；MJPEG/MPP、防抖/预览默认开、推流默认关 | [实时流水线](camera/single/live_pipeline.cpp) |
+| `camera_multi_live` | 两路 USB MJPEG 或定速回放，YOLO26s COCO640 INT8 与 OSNet FP16 | [双摄部署](deploy/DUAL_CAMERA.md) |
 | `yolo_multi` | `config/video_multi.yaml`，INT8；1～4 路文件、三个单核 Worker、每路一个在途 | [多路运行与验证](video/MULTI_VIDEO.md) |
 
 COCO80 / 640×640 FP16 须传 `--config /home/yolo/yolo_run/config/camera_coco640.yaml`；切换模型须匹配尺寸、标签和双输出契约。`--model` 优先覆盖配置中的模型路径；配置路径相对于配置文件，CLI 模型路径相对于工作目录。单输出 `[1,300,6]` e2e 模型尚未接入此双输出引擎。
@@ -38,9 +39,9 @@ COCO80 / 640×640 FP16 须传 `--config /home/yolo/yolo_run/config/camera_coco64
 | 当前帧占用 | [FrameLease](image/frame_lease.h)：`owner` 保护当前帧，最后租约释放后才可覆盖；`allocation` 保持底层内存存在 |
 | MPP FD 注册 | [MppDmaBuffer](image/mpp_dma_buffer.h)：移动转移注册，先 put 注册、再释放分配引用；仅在媒体 Target 编译 |
 | RGA → RKNN | [预处理](image/image_processing.cpp) 写独立 RGB 并发布输入；[引擎](model/yolo_engine.cpp) 分别持有注册缓存和在途输入 |
-| 防抖 ROI | [FrameStabilizer](video/frame_stabilizer.cpp)：两槽小图灰度、CPU 背景估计；[流水线](camera/live_pipeline.cpp) 分流前固定本帧 ROI |
+| 防抖 ROI | [FrameStabilizer](video/frame_stabilizer.cpp)：两槽小图灰度、CPU 背景估计；[流水线](camera/single/live_pipeline.cpp) 分流前固定本帧 ROI |
 
-`Renderer` 的 Mat 是借用视图，CPU 使用必须在 `finish()` 前完成。共享引用、Cache Sync、RGA `IM_SYNC`、MPP/RKNN 完成确认分别承担不同职责。源 NV12 的最后消费者归还后可复用；NPU 此时可继续读取独立 RGB。分流与线程退出顺序可在 [实时流水线](camera/live_pipeline.cpp) 中核对。
+`Renderer` 的 Mat 是借用视图，CPU 使用必须在 `finish()` 前完成。共享引用、Cache Sync、RGA `IM_SYNC`、MPP/RKNN 完成确认分别承担不同职责。源 NV12 的最后消费者归还后可复用；NPU 此时可继续读取独立 RGB。分流与线程退出顺序可在 [实时流水线](camera/single/live_pipeline.cpp) 中核对。
 
 ## 验证边界
 

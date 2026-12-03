@@ -1,4 +1,5 @@
 #include "byte_tracker.h"
+#include "tracking/assignment.h"
 
 #include <algorithm>
 #include <array>
@@ -307,11 +308,7 @@ void kalmanUpdate(Vector8& mean, Matrix8& covariance, const Vector4& measurement
     covariance = updated_covariance;
 }
 
-struct AssignmentMatch {
-    size_t row = 0;
-    size_t col = 0;
-    float cost = 0.0F;
-};
+}  // namespace
 
 std::vector<AssignmentMatch> hungarianAssign(
     const std::vector<std::vector<float>>& costs,
@@ -409,8 +406,6 @@ std::vector<AssignmentMatch> hungarianAssign(
     );
     return matches;
 }
-
-}  // namespace
 
 ByteTracker::ByteTracker()
     : track_buffer_(kDefaultTrackBuffer) {}
@@ -652,7 +647,8 @@ void ByteTracker::beginFrame(int64_t frame_index) {
 }
 
 TrackerSnapshot ByteTracker::updateAt(const std::vector<Detection>& detections,
-                                    int64_t sequence, double timestamp_ms) {
+                                    int64_t sequence, double timestamp_ms,
+                                    std::vector<DetectionMatch>* matches) {
     if (!std::isfinite(timestamp_ms) || timestamp_ms < 0 || sequence < 0 ||
         (last_frame_index_ && sequence <= *last_frame_index_) ||
         (last_timestamp_ms_ && timestamp_ms <= *last_timestamp_ms_) ||
@@ -669,10 +665,15 @@ TrackerSnapshot ByteTracker::updateAt(const std::vector<Detection>& detections,
     TrackerSnapshot snapshot;
     snapshot.source_sequence = sequence;
     snapshot.timestamp_ms = timestamp_ms;
-    for (const auto& t : tracks_)
-        if (t.activated && t.state != TrackState::Removed)
+    if (matches) matches->clear();
+    for (const auto& t : tracks_) {
+        if (t.activated && t.state != TrackState::Removed) {
             snapshot.states.push_back({{t.id, t.detection}, t.mean, t.last_match_ms,
                 t.covariance, t.last_detection_sequence, t.state == TrackState::Lost});
+            if (matches && t.matched && t.state == TrackState::Tracked)
+                matches->push_back({t.id, t.detection_index});
+        }
+    }
     return snapshot;
 }
 
@@ -765,13 +766,17 @@ std::vector<TrackedDetection> ByteTracker::update(
 
     std::vector<Detection> high_detections;
     std::vector<Detection> low_detections;
+    std::vector<size_t> high_indices, low_indices;
     high_detections.reserve(detections.size());
     low_detections.reserve(detections.size());
-    for (const auto& detection : detections) {
+    for (size_t i = 0; i < detections.size(); ++i) {
+        const auto& detection = detections[i];
         if (detection.score >= kTrackScoreThreshold) {
             high_detections.push_back(detection);
+            high_indices.push_back(i);
         } else if (detection.score >= kLowScoreThreshold) {
             low_detections.push_back(detection);
+            low_indices.push_back(i);
         }
     }
 
@@ -802,6 +807,7 @@ std::vector<TrackedDetection> ByteTracker::update(
     );
     for (const auto& match : first_matches) {
         updateTrack(tracks_[match.track_index], high_detections[match.detection_index]);
+        tracks_[match.track_index].detection_index = high_indices[match.detection_index];
         high_matched[match.detection_index] = true;
     }
 
@@ -821,6 +827,7 @@ std::vector<TrackedDetection> ByteTracker::update(
     );
     for (const auto& match : second_matches) {
         updateTrack(tracks_[match.track_index], low_detections[match.detection_index]);
+        tracks_[match.track_index].detection_index = low_indices[match.detection_index];
     }
 
     for (size_t track_index : unmatched_tracked_tracks) {
@@ -848,6 +855,7 @@ std::vector<TrackedDetection> ByteTracker::update(
     );
     for (const auto& match : unconfirmed_matches) {
         updateTrack(tracks_[match.track_index], remaining_high_detections[match.detection_index]);
+        tracks_[match.track_index].detection_index = high_indices[remaining_high_indices[match.detection_index]];
         const auto matched_unconfirmed = std::find(
             unconfirmed_tracks.begin(),
             unconfirmed_tracks.end(),
@@ -872,6 +880,7 @@ std::vector<TrackedDetection> ByteTracker::update(
             continue;
         }
         tracks_.push_back(createTrack(high_detections[i]));
+        tracks_.back().detection_index = high_indices[i];
     }
 
     removeDuplicateTracks();

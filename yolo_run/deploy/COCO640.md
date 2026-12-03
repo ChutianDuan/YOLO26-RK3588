@@ -2,7 +2,7 @@
 
 使用 [camera_coco640.yaml](../config/camera_coco640.yaml)，加载已上传的
 `yolo26s_coco_fp16.rknn` 和 `yolo26s_coco_classes.json`。模型契约以
-[转换说明](../../yolo_model_rknn/yolo26s_coco_rknn_README.md) 为准：Toolkit2 / Runtime 2.5.0、RK3588、batch 1。
+[转换说明](../../yolo_model_rknn/yolo26s_coco/README.md) 为准：Toolkit2 / Runtime 2.5.0、RK3588、batch 1。
 
 ## 输入、输出与内存
 

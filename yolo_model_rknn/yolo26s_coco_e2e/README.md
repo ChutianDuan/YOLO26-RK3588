@@ -2,7 +2,7 @@
 
 Project integration status (2026-11-18): the current C++ `YoloEngine` requires two split outputs (`boxes` and `scores`) and does not accept the single `[1,300,6]` output below. These models are conversion artifacts, not a drop-in replacement for the deployed split-output model.
 
-Target: RK3588. Built with RKNN-Toolkit2 2.5.0 for matching RKNN Runtime 2.5.0.
+Target: RK3588. Built with RKNN-Toolkit2 2.5.0 for matching RKNN Runtime 2.5.0. For the C++ application, use the [split-output COCO models](../yolo26s_coco/README.md).
 The e2e filenames distinguish these integrated models from the previous split-output models.
 
 Models: yolo26s_coco_e2e_fp16.rknn, yolo26s_coco_e2e_int8.rknn,

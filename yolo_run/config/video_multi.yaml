@@ -1,5 +1,5 @@
 # Four video files share three independent, single-core RKNN contexts.
-model_path: ../../yolo_model_rknn/yolo26s_800x608_int8.rknn
+model_path: ../../yolo_model_rknn/yolo26s_800x608/yolo26s_800x608_int8.rknn
 labels_path: ../deploy/classes.json
 input_width: 800
 input_height: 608

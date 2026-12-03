@@ -1,5 +1,5 @@
 #pragma once
-#include "camera/live_media.h"
+#include "camera/common/live_media.h"
 #include <thread>
 namespace yolo::live {
 // FIFO reference and SPSC comparison share capacity one and preserve EOF drain.
