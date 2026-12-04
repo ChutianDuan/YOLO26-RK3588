@@ -1,4 +1,5 @@
 #include "camera/single/live_pipeline.h"
+#include "camera/single/live_stats.h"
 #include "camera/single/packet_channel.h"
 #include "camera/single/stream_output.h"
 #include "model/yolo_engine.h"
@@ -9,43 +10,19 @@
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
-#include <fstream>
 #include <functional>
-#include <iostream>
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 #include <pthread.h>
 #include <rknn_api.h>
-#include <sys/resource.h>
 #include <thread>
 #include <unistd.h>
 
 namespace yolo::live {
 using Json = nlohmann::json;
 namespace {
-// 固定 1 ms 桶统计分位数，避免为每帧耗时保存无限增长的样本数组。
-class Distribution {
-public:
-    void add(double ms) {
-        if (!std::isfinite(ms) || ms < 0) return;
-        std::lock_guard<std::mutex> lock(mutex_);
-        ++(*bins_)[std::min<size_t>(4096, size_t(std::ceil(ms)))]; ++count_; sum_ += ms; maximum_ = std::max(maximum_, ms);
-    }
-    Json json() const {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto percentile = [&](double p) { uint64_t n = 0; for (size_t i = 0; i < bins_->size(); ++i) {
-            n += (*bins_)[i]; if (n >= std::ceil(count_ * p)) return double(i); } return 0.0; };
-        return {{"count", count_}, {"mean_ms", count_ ? sum_ / count_ : 0}, {"max_ms", maximum_},
-            {"p50_ms", count_ ? percentile(.5) : 0}, {"p95_ms", count_ ? percentile(.95) : 0},
-            {"p99_ms", count_ ? percentile(.99) : 0}, {"quantile_resolution_ms", 1}, {"overflow_bin_ms", 4096}};
-    }
-private:
-    mutable std::mutex mutex_;
-    // Histograms are fixed-size but numerous; keep them off the live pipeline's stack.
-    std::unique_ptr<std::array<uint64_t, 4097>> bins_ = std::make_unique<std::array<uint64_t,4097>>();
-    uint64_t count_ = 0;
-    double sum_ = 0, maximum_ = 0;
-};
+constexpr size_t SnapshotHistoryLimit = 64;
+
 // 检测结果和 JSONL 都有容量上限；满 250 ms 触发停止，避免下游阻塞导致积压。
 // 与 LatestSlot 不同：正常运行中不主动替换旧结果，finish 保留已排队的数据。
 template<class T> class BoundedQueue {
@@ -100,6 +77,7 @@ private:
 // 单独线程顺序写 JSONL。队列只保存检测/轨迹等数值，不延长图像 DMA-BUF 的租约。
 class Writer {
 public:
+    static constexpr size_t QueueCapacity = 64;
     Writer(const LiveOptions& options, std::function<void(std::string)> fail, std::function<void()> before_write)
         : before_write_(std::move(before_write)), fail_(std::move(fail)) {
         const int fd = open(options.output.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
@@ -144,48 +122,13 @@ private:
             queue_.finish(); fail_(e.what());
         }
     }
-    BoundedQueue<Json> queue_{64};
+    BoundedQueue<Json> queue_{QueueCapacity};
     std::function<void()> before_write_;
     std::function<void(std::string)> fail_;
     FILE* file_ = nullptr;
     std::thread thread_;
     std::mutex mutex_;
     std::string error_;
-};
-Json detectionJson(const Detection& d) {
-    return {{"class_id", d.class_id}, {"score", d.score}, {"bbox", {d.x1,d.y1,d.x2,d.y2}}};
-}
-Json stabilizationJson(const StabilizationInfo& s) {
-    return {{"enabled",s.enabled},{"roi",{s.roi.x,s.roi.y,s.roi.width,s.roi.height}},
-        {"motion_valid",s.valid},{"reference_reset",s.reference_reset},{"clamped",s.clamped},
-        {"delta_px",{s.delta.x,s.delta.y}},{"compensation_px",{s.compensation.x,s.compensation.y}},
-        {"sampled_points",s.sampled_points},{"valid_points",s.valid_points},{"inliers",s.inliers},
-        {"background_cells",s.background_cells},{"inlier_ratio",s.inlier_ratio},
-        {"mask_source_timestamp_ms",s.mask_source_timestamp_ms<0 ? Json(nullptr) : Json(s.mask_source_timestamp_ms)},
-        {"mask_target_timestamp_ms",s.mask_target_timestamp_ms<0 ? Json(nullptr) : Json(s.mask_target_timestamp_ms)},
-        {"gray_ms",s.gray_ms},{"motion_ms",s.motion_ms},{"total_ms",s.total_ms}};
-}
-struct Resources {
-    size_t first_fd = 0, last_fd = 0, max_fd = 0;
-    double first_rss = 0, last_rss = 0, max_rss = 0, max_temp = 0;
-    uint64_t samples = 0;
-    Json sample() {
-        size_t fd = 0;
-        for (const auto& e : std::filesystem::directory_iterator("/proc/self/fd")) { (void)e; ++fd; }
-        uint64_t size = 0, resident = 0; std::ifstream("/proc/self/statm") >> size >> resident;
-        const double rss = resident * double(sysconf(_SC_PAGESIZE)) / 1048576;
-        double temp = 0;
-        for (const auto& e : std::filesystem::directory_iterator("/sys/class/thermal")) {
-            if (e.path().filename().string().rfind("thermal_zone", 0)) continue;
-            double value = 0; std::ifstream(e.path() / "temp") >> value; temp = std::max(temp, value / 1000);
-        }
-        std::string load; std::getline(std::ifstream("/sys/kernel/debug/rknpu/load"), load);
-        if (!samples++) { first_fd = fd; first_rss = rss; }
-        last_fd = fd; max_fd = std::max(max_fd, fd); last_rss = rss; max_rss = std::max(max_rss, rss); max_temp = std::max(max_temp, temp);
-        return {{"fd_count", fd}, {"rss_mb", rss}, {"temperature_c", temp}, {"npu_load", load}};
-    }
-    Json json() const { return {{"samples", samples}, {"first_fd", first_fd}, {"last_fd", last_fd}, {"max_fd", max_fd},
-        {"first_rss_mb", first_rss}, {"last_rss_mb", last_rss}, {"max_rss_mb", max_rss}, {"max_temperature_c", max_temp}}; }
 };
 // 检测框已恢复为原图坐标；源序号/时间用于统一跟踪，不把 Worker 编号当轨迹 ID。
 struct Completed { Stamp stamp; InferResult result; double completed_ms = 0; int worker = 0; StabilizationInfo stabilization; };
@@ -242,7 +185,6 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
     BoundedQueue<Completed> results(
         3, [](const Completed &c) { return c.stamp.frame_id; }); // 各推理结果汇入唯一的轨迹校正线程。
     std::atomic<bool> stop{false};
-    std::atomic<uint64_t> decoded{0}, pool_dropped{0}, inference_count{0}, late_results{0}, accepted{0}, detect_rate_skipped{0};
     std::atomic<int> remaining_workers{worker_count};
     std::mutex error_mutex, snapshot_mutex;
     std::string error;
@@ -274,60 +216,10 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
         stopNewWork();
     };
     Writer writer(options, fail, callbacks.before_write);
-    auto metadata = source.info();
-    const auto geometry = resizeGeometry(800, 600, config);
-    metadata.update({{"type", "camera_live"},
-                     {"schema_version", 2},
-                     {"decoder", "mpp"},
-                     {"npu_mode", options.npu_mode},
-                     {"workers", worker_count},
-                     {"preview", options.preview},
-                     {"stream",
-                      {{"enabled", options.stream},
-                       {"port", options.stream_port},
-                       {"bitrate", options.stream_bitrate},
-                       {"codec", "h264"},
-                       {"transport", "loopback_udp_mpegts"}}},
-                     {"stabilization",
-                      {{"enabled", options.stabilize},
-                       {"alpha", options.stabilize_alpha},
-                       {"analysis_width", 320},
-                       {"analysis_height", 240},
-                       {"crop_width", 720},
-                       {"crop_height", 540},
-                       {"loss_policy", "smooth_recenter"},
-                       {"transform", "view=(raw-roi_origin)*view_size/roi_size"}}},
-                     {"max_predict_ms", options.max_predict_ms},
-                     {"detect_fps", options.detect_fps},
-                     {"model", config.model_path},
-                     {"model_width", config.input_width},
-                     {"model_height", config.input_height},
-                     {"num_classes", config.num_classes},
-                     {"labels_path", config.labels_path},
-                     {"bbox_coordinates", options.stabilize ? "stabilized_800x600" : "source_800x600"},
-                     {"padding",
-                      {{"top", geometry.top},
-                       {"bottom", config.input_height - geometry.height - geometry.top},
-                       {"left", geometry.left},
-                       {"right", config.input_width - geometry.width - geometry.left},
-                       {"rgb", {114, 114, 114}}}},
-                     {"scale_x", geometry.transform.scale_x},
-                     {"scale_y", geometry.transform.scale_y},
-                     {"packet_pool", metadata.value("packet_pool_buffers", 4)},
-                     {"decoded_pool", options.surface_count},
-                     {"snapshot_history", 64},
-                     {"json_queue_capacity", 64}});
-    writer.push(metadata);
-    Distribution decode_ms, preprocess_ms, infer_ms, postprocess_ms, result_age_ms, output_latency_ms, correction_age_ms, prediction_ms;
-    Distribution stabilize_ms, gray_ms, motion_ms;
-    uint64_t stabilization_frames=0, stabilization_valid=0, stabilization_clamped=0, stabilization_reset=0;
-    Resources resources;
-    rusage usage_start{}; getrusage(RUSAGE_SELF, &usage_start);
-    const double start = nowMs();
-    double capture_origin = 0, capture_last = 0;
-    uint64_t window_inputs = 0;
-    uint64_t output_count = 0, empty_snapshot_frames = 0;
-    double first_output_ts = 0, last_output_ts = 0;
+    writer.push(LiveStats::metadata(source.info(), config, options, worker_count,
+                                    SnapshotHistoryLimit, Writer::QueueCapacity));
+    LiveStats stats;
+
     std::vector<std::thread> workers;
     std::thread capture_thread, decode_thread, correction_thread;
     // 先等生产者和推理全部退出，再结束结果消费；避免硬件尚在读写就析构帧池。
@@ -358,12 +250,8 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                         if (item.stamp.sequence <= watermark || item.stamp.timestamp_ms <= last_source_ms) {
                             trace::emit(trace::Drop, trace::Correction, item.stamp.frame_id, 0, 4);
                             if (options.benchmark_seconds)
-                                writer.push({{"type", "late_detection"},
-                                             {"frame_id", item.stamp.frame_id},
-                                             {"sequence", item.stamp.sequence},
-                                             {"arrival_ms", item.stamp.arrival_ms},
-                                             {"completed_ms", item.completed_ms}});
-                            ++late_results;
+                                writer.push(LiveStats::lateDetectionEvent(item.stamp, item.completed_ms));
+                            stats.lateResult();
                             continue;
                         }
                         trace::Scope tracking(trace::Track);
@@ -373,30 +261,17 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                         snapshot.trace_arrival_ms = item.stamp.arrival_ms;
                         watermark = item.stamp.sequence;
                         last_source_ms = item.stamp.timestamp_ms;
-                        ++accepted;
+                        stats.corrected();
                         {
                             // 输出线程只拷贝不可变快照，再自行预测；不共享可变 tracker。
                             std::lock_guard<std::mutex> lock(snapshot_mutex);
                             snapshots.push_back(std::move(snapshot));
                             trace::emit(trace::Instant, trace::Correction, item.stamp.frame_id);
-                            if (snapshots.size() > 64)
+                            if (snapshots.size() > SnapshotHistoryLimit)
                                 snapshots.pop_front();
                         }
-                        Json values = Json::array();
-                        for (const auto &d : item.result.detections)
-                            values.push_back(detectionJson(d));
-                        writer.push({{"type", "detection"},
-                                     {"frame_id", item.stamp.frame_id},
-                                     {"arrival_ms", item.stamp.arrival_ms},
-                                     {"sequence", item.stamp.sequence},
-                                     {"timestamp_ms", item.stamp.timestamp_ms},
-                                     {"completed_ms", item.completed_ms},
-                                     {"worker", item.worker},
-                                     {"detections", values},
-                                     {"preprocess_ms", item.result.preprocess_ms},
-                                     {"infer_ms", item.result.infer_ms},
-                                     {"postprocess_ms", item.result.postprocess_ms},
-                                     {"stabilization", stabilizationJson(item.stabilization)}});
+                        writer.push(LiveStats::detectionEvent(item.stamp, item.result, item.completed_ms,
+                                                              item.worker, item.stabilization));
                     }
                 }
             } catch (const std::exception& e) {
@@ -444,12 +319,7 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                         result.preprocess_ms = prepare;
                         const double completed = nowMs();
                         trace::emit(trace::Instant, trace::Detection, stamp.frame_id);
-                        ++inference_count;
-                        preprocess_ms.add(prepare);
-                        infer_ms.add(result.infer_ms);
-                        postprocess_ms.add(result.postprocess_ms);
-                        result_age_ms.add(completed -
-                                          stamp.latencyOrigin(options.unpaced));
+                        stats.inferred(result, completed - stamp.latencyOrigin(options.unpaced));
                         std::unique_lock<std::mutex> order(order_mutex, std::defer_lock);
                         if (options.ordered) {
                             trace::Scope reorder(trace::Reorder);
@@ -493,11 +363,10 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                     packet.reset();
                     if (!frame) {
                         trace::emit(trace::Drop, trace::Decode, trace::currentFrame(), 0, 3);
-                        ++pool_dropped;
+                        stats.decodePoolDropped();
                         continue;
                     }
-                    ++decoded;
-                    decode_ms.add(frame->decode_ms);
+                    stats.decoded(frame->decode_ms);
                     if (options.stabilize) {
                         trace::Scope stabilization_span(trace::Stabilize);
                         const double previous_time=stabilizer.previousTimestamp();
@@ -509,13 +378,7 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                         if (mask_snapshot)
                             info.mask_source_timestamp_ms = mask_snapshot->timestamp_ms;
                         frame->stabilization=info;
-                        ++stabilization_frames;
-                        stabilization_valid += info.valid;
-                        stabilization_clamped+=info.clamped;
-                        stabilization_reset += info.reference_reset;
-                        stabilize_ms.add(info.total_ms);
-                        gray_ms.add(info.gray_ms);
-                        motion_ms.add(info.motion_ms);
+                        stats.stabilized(info);
                     }
                     if (last_submit < 0 || options.detect_fps == 0 || frame->stamp.timestamp_ms - last_submit >= 1000 / options.detect_fps) {
                         // 这里只复制帧描述/shared_ptr，不复制 NV12 像素。后面移交输出侧后，
@@ -524,7 +387,7 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                         infer_frames.put(*frame);
                     } else {
                         trace::emit(trace::Drop, trace::Detection, frame->stamp.frame_id, 0, 5);
-                        ++detect_rate_skipped;
+                        stats.detectionRateSkipped();
                     }
                     output_frames.put(std::move(*frame));
                 }
@@ -543,14 +406,7 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
                     auto packet = source.next(stop);
                     if (!packet)
                         break;
-                    capture_last = packet->stamp.arrival_ms;
-                    if (!capture_origin)
-                        capture_origin = packet->stamp.arrival_ms;
-                    const double age = (packet->stamp.arrival_ms - capture_origin) / 1000;
-                    if (age >= options.warmup_seconds &&
-                        (!options.benchmark_seconds ||
-                         age < options.warmup_seconds + options.benchmark_seconds))
-                        ++window_inputs;
+                    const double age = stats.captured(packet->stamp.arrival_ms, options);
                     packets.put(std::move(*packet));
                     if (options.benchmark_seconds &&
                         age >= options.warmup_seconds + options.benchmark_seconds)
@@ -595,9 +451,7 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
             Json track_rows = Json::array();
             for (const auto& track : tracks) {
                 const auto& d = track.detection;
-                auto row = detectionJson(d); row["track_id"] = track.track_id;
-                for (const auto& s : snapshot->states) if (s.track.track_id == track.track_id) row["last_match_age_ms"] = stamp.timestamp_ms - s.last_match_ms;
-                track_rows.push_back(std::move(row));
+                track_rows.push_back(LiveStats::trackRow(track, *snapshot, stamp.timestamp_ms));
                 cv::rectangle(image, cv::Point(cvRound(d.x1), cvRound(d.y1)), cv::Point(cvRound(d.x2), cvRound(d.y2)), {40,220,40}, 2);
                 cv::putText(image, std::to_string(track.track_id) + " " + config.class_names.at(d.class_id),
                     {cvRound(d.x1), std::max(18, cvRound(d.y1) - 4)}, cv::FONT_HERSHEY_SIMPLEX, .5, {40,220,40}, 1);
@@ -615,46 +469,11 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
             if (stream)
                 trace::emit(trace::Instant, trace::StreamSubmit, stamp.frame_id, 0, stream_submitted);
             const double output_time = nowMs();
-            const double latency = output_time - stamp.latencyOrigin(options.unpaced);
-            output_latency_ms.add(latency);
-            if (snapshot) {
-                correction_age_ms.add(
-                    output_time - (options.unpaced ? snapshot->trace_arrival_ms : snapshot->timestamp_ms));
-                prediction_ms.add(stamp.timestamp_ms - snapshot->timestamp_ms);
-            } else
-                ++empty_snapshot_frames;
-            if (!output_count) first_output_ts = stamp.timestamp_ms;
-            last_output_ts = stamp.timestamp_ms;
-            writer.push({{"type", "frame"},
-                         {"frame_id", stamp.frame_id},
-                         {"arrival_ms", stamp.arrival_ms},
-                         {"frame_index", output_count},
-                         {"sequence", stamp.sequence},
-                         {"timestamp_ms", stamp.timestamp_ms},
-                         {"raw_timestamp_ms", stamp.raw_timestamp_ms},
-                         {"timestamp_clock", stamp.clock},
-                         {"timestamp_flags", stamp.flags},
-                         {"width", 800},
-                         {"height", 600},
-                         {"output_monotonic_ms", output_time},
-                         {"output_latency_ms", latency},
-                         {"stream_submitted", stream_submitted},
-                         {"stabilization", stabilizationJson(stabilization)},
-                         {"corrected_from_sequence", snapshot ? snapshot->source_sequence : -1},
-                         {"correction_timestamp_ms", snapshot ? Json(snapshot->timestamp_ms) : Json(nullptr)},
-                         {"prediction_ms",
-                          snapshot ? Json(stamp.timestamp_ms - snapshot->timestamp_ms) : Json(nullptr)},
-                         {"correction_age_ms",
-                          snapshot ? Json(output_time - (options.unpaced ? snapshot->trace_arrival_ms
-                                                                         : snapshot->timestamp_ms))
-                                   : Json(nullptr)},
-                         {"tracks", track_rows}});
-            ++output_count;
-            if (output_count == 1 || output_count % 30 == 0) {
-                auto row = resources.sample(); row["type"] = "resource"; row["frame_count"] = output_count;
-                if (stream) row["stream"] = stream->stats();
-                writer.push(row);
-            }
+            writer.push(stats.frameEvent(stamp, stabilization, snapshot ? &*snapshot : nullptr,
+                                         track_rows, output_time, stream_submitted, options.unpaced));
+            const auto output_count = stats.outputQueued();
+            if (output_count == 1 || output_count % 30 == 0)
+                writer.push(stats.resourceEvent(stream.get()));
             if ((options.max_frames && output_count >= options.max_frames) || key == 27 || key == 'q' || key == 'Q' ||
                 (options.preview && cv::getWindowProperty("RK3588 camera_live", cv::WND_PROP_VISIBLE) < 1)) break;
         }
@@ -669,61 +488,12 @@ Json runLive(FrameSource& source, const AppConfig& config, const LiveOptions& op
     renderer.finish();
     if (stream) stream->stop();
     if (options.preview) cv::destroyAllWindows();
-    const double elapsed = nowMs() - start;
-    rusage usage{}; getrusage(RUSAGE_SELF, &usage);
-    auto cpuMs = [](const rusage& r) { return r.ru_utime.tv_sec * 1000.0 + r.ru_utime.tv_usec / 1000.0 + r.ru_stime.tv_sec * 1000.0 + r.ru_stime.tv_usec / 1000.0; };
-    Json summary{{"type", "summary"},
-                 {"status", "completed"},
-                 {"error", ""},
-                 {"npu_mode", options.npu_mode},
-                 {"frame_count", output_count},
-                 {"capture_origin_ms", capture_origin},
-                 {"capture_last_ms", capture_last},
-                 {"window_inputs", window_inputs},
-                 {"decoded_count", decoded.load()},
-                 {"inference_count", inference_count.load()},
-                 {"accepted_results", accepted.load()},
-                 {"late_results_dropped", late_results.load()},
-                 {"decoded_pool_dropped", pool_dropped.load()},
-                 {"packet_pending_dropped", packets.dropped()},
-                 {"inference_pending_dropped", infer_frames.dropped()},
-                 {"output_pending_dropped", output_frames.dropped()},
-                 {"detect_rate_skipped", detect_rate_skipped.load()},
-                 {"packet_shutdown_discarded", packets.cancelled()},
-                 {"inference_shutdown_discarded", infer_frames.cancelled()},
-                 {"output_shutdown_discarded", output_frames.cancelled()},
-                 {"empty_snapshot_frames", empty_snapshot_frames},
-                 {"result_queue_peak", results.peak()},
-                 {"json_queue_peak", writer.peak()},
-                 {"elapsed_ms", elapsed},
-                 {"output_fps", elapsed > 0 ? output_count * 1000 / elapsed : 0},
-                 {"output_timeline_fps", last_output_ts > first_output_ts
-                                             ? (output_count - 1) * 1000 / (last_output_ts - first_output_ts)
-                                             : 0},
-                 {"inference_fps", elapsed > 0 ? inference_count.load() * 1000 / elapsed : 0},
-                 {"cpu_percent", elapsed > 0 ? (cpuMs(usage) - cpuMs(usage_start)) * 100 / elapsed : 0},
-                 {"resources", resources.json()},
-                 {"source", source.counters()},
-                 {"stabilization",
-                  {{"enabled", options.stabilize},
-                   {"frames", stabilization_frames},
-                   {"valid_frames", stabilization_valid},
-                   {"lost_frames", stabilization_frames - stabilization_valid - stabilization_reset},
-                   {"reference_resets", stabilization_reset},
-                   {"clamped_frames", stabilization_clamped},
-                   {"total", stabilize_ms.json()},
-                   {"gray", gray_ms.json()},
-                   {"motion", motion_ms.json()}}},
-                 {"stream", stream ? stream->stats() : Json{{"status", "disabled"}}},
-                 {"timing",
-                  {{"decode", decode_ms.json()},
-                   {"preprocess", preprocess_ms.json()},
-                   {"infer", infer_ms.json()},
-                   {"postprocess", postprocess_ms.json()},
-                   {"capture_to_result", result_age_ms.json()},
-                   {"output_latency", output_latency_ms.json()},
-                   {"correction_age", correction_age_ms.json()},
-                   {"prediction", prediction_ms.json()}}}};
+    stats.finishTiming();
+    const LiveStats::QueueStats queue_stats{
+        packets.dropped(), infer_frames.dropped(), output_frames.dropped(),
+        packets.cancelled(), infer_frames.cancelled(), output_frames.cancelled(),
+        results.peak(), writer.peak()};
+    auto summary = stats.summary(options, queue_stats, source.counters(), stream.get());
     if (trace::enabled())
         summary["rknn"] = engines.front()->runtimeInfo();
     { std::lock_guard<std::mutex> lock(error_mutex); if (!error.empty()) { summary["status"] = "error"; summary["error"] = error; }

@@ -45,7 +45,7 @@ target_compile_definitions(camera_run PRIVATE YOLO_SOURCE_DIR="${CMAKE_CURRENT_S
 add_library(yolo_live_media camera/common/live_media.cpp image/mpp_dma_buffer.cpp)
 target_link_libraries(yolo_live_media PUBLIC yolo_core Rockchip::MPP)
 target_compile_options(yolo_live_media PRIVATE -Wall -Wextra -Wpedantic)
-add_library(yolo_live camera/single/live_pipeline.cpp camera/single/live_cli.cpp)
+add_library(yolo_live camera/single/live_pipeline.cpp camera/single/live_cli.cpp camera/single/live_stats.cpp)
 add_library(yolo_stream camera/single/stream_output.cpp)
 target_link_libraries(yolo_stream PUBLIC yolo_live_media PRIVATE PkgConfig::SYSTEM_AV)
 target_compile_options(yolo_stream PRIVATE -Wall -Wextra -Wpedantic)
