@@ -1,8 +1,7 @@
 #pragma once
+#include "metrics/resource_sampler.h"
 #include <filesystem>
 #include <fstream>
-#include <map>
-#include <string>
 namespace yolo::trace {
 class Sampler {
   public:
@@ -12,7 +11,6 @@ class Sampler {
 
   private:
     std::ofstream output_;
-    std::map<std::string, std::filesystem::path> gauges_;
-    std::map<std::string, std::pair<uint64_t, uint64_t>> cpu_;
+    ResourceSampler resources_;
 };
 } // namespace yolo::trace

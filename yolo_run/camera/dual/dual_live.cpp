@@ -1,6 +1,6 @@
 #include "camera/dual/dual_live.h"
 #include "camera/common/live_media.h"
-#include "camera/dual/dual_live_stats.h"
+#include "metrics/dual_live_stats.h"
 #include "npu/dual_npu.h"
 #include "profiling/sampler.h"
 #include "tracking/byte_tracker.h"

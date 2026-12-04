@@ -1,4 +1,4 @@
-#include "camera/dual/dual_live_stats.h"
+#include "metrics/dual_live_stats.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>

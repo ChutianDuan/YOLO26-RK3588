@@ -1,6 +1,6 @@
 #include "video/multi_video.h"
 #include "video/fair_scheduler.h"
-#include "video/multi_stats.h"
+#include "metrics/multi_stats.h"
 #include "video/mjpeg_recorder.h"
 #include "image/image_processing.h"
 #include "model/yolo_engine.h"
@@ -24,6 +24,7 @@ struct Frame {
     std::shared_ptr<const cv::Mat> image;
     int64_t sequence = 0;
     double media_ms = 0, due_ms = 0, published_ms = 0;
+    FrameTiming timing() const { return {sequence, media_ms, due_ms, published_ms}; }
 };
 using Scheduler = FairScheduler<Frame>;
 struct Channel {
@@ -36,12 +37,7 @@ struct Channel {
     std::array<std::shared_ptr<cv::Mat>, pool_size> pool;
     std::atomic<bool> source_done{false}, output_done{false}, output_failed{false}, record_failed{false};
     std::atomic<int64_t> last_source{-1};
-    std::atomic<uint64_t> grabbed{0}, decoded{0}, late_dropped{0}, pool_dropped{0}, inferred{0}, accepted{0};
-    std::atomic<uint64_t> output_frames{0}, recorded{0}, repeated{0}, event_dropped{0}, stale_results{0}, output_skipped{0};
-    std::atomic<uint64_t> rate_skipped{0}, prediction_frames{0}, correction_frames{0}, predicted_boxes{0}, lost_boxes{0};
-    std::array<std::atomic<uint64_t>, 3> cores{};
-    Distribution decode_ms, queue_ms, preprocess_ms, infer_ms, postprocess_ms, result_ms, output_ms, age_ms, record_ms;
-    Distribution tracking_ms, detection_age_ms;
+    ChannelStats stats;
     mutable std::mutex mutex;
     std::condition_variable changed;
     std::optional<Frame> latest;
@@ -49,7 +45,6 @@ struct Channel {
     ByteTracker tracker; // Serialized by the scheduler's one-in-flight rule AND mutex.
     std::deque<TrackerSnapshot> history;
     std::deque<Json> events;
-    size_t event_peak = 0;
     int64_t watermark = -1;
     cv::Mat preview;
     std::string source_error, output_error, record_error;
@@ -71,6 +66,13 @@ struct Channel {
         for (size_t i = 1; i < pool.size(); ++i) pool[i] = std::make_shared<cv::Mat>(size, CV_8UC3);
         preview = cv::Mat::zeros(360, 640, CV_8UC3);
     }
+    ChannelInfo info() const { return {id, path, size.width, size.height, fps, expected_frames}; }
+    Json summary(const Scheduler::Stats& scheduler, double seconds) const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return stats.summary(info(), {scheduler.dispatched, scheduler.replaced, scheduler.cancelled,
+                                      scheduler.pending, scheduler.busy, scheduler.eof},
+                             {source_done, source_error, output_error, record_error}, seconds);
+    }
     std::shared_ptr<cv::Mat> acquire() {
         // Decoder alone examines this array; every external reference is a read lease.
         for (auto& slot : pool) if (slot.use_count() == 1) return slot;
@@ -79,21 +81,17 @@ struct Channel {
     void event(Json row) {
         std::lock_guard<std::mutex> lock(mutex);
         if (output_failed || events.size() == event_capacity) {
-            ++event_dropped;
+            ++stats.event_dropped;
             if (!output_failed) { output_error = "JSONL event queue full (64)"; output_failed = true; }
             changed.notify_all(); return;
         }
-        events.push_back(std::move(row)); event_peak = std::max(event_peak, events.size()); changed.notify_all();
+        events.push_back(std::move(row)); stats.event_peak = std::max(stats.event_peak, events.size()); changed.notify_all();
     }
     void recordFailure(const std::string& error) {
         std::lock_guard<std::mutex> lock(mutex);
         record_failed = true; if (record_error.empty()) record_error = error;
     }
 };
-Json detectionJson(const Detection& d, const AppConfig& config) {
-    return {{"class_id", d.class_id}, {"class_name", config.class_names.at(d.class_id)},
-        {"score", d.score}, {"bbox", {d.x1, d.y1, d.x2, d.y2}}};
-}
 void drawTracks(cv::Mat& canvas, const std::vector<TrackedDetection>& tracks, size_t channel, const AppConfig& config) {
     for (const auto& t : tracks) {
         const auto& d = t.detection;
@@ -103,32 +101,6 @@ void drawTracks(cv::Mat& canvas, const std::vector<TrackedDetection>& tracks, si
         cv::putText(canvas, label, {std::max(0, cvRound(d.x1)), std::max(18, cvRound(d.y1) - 4)},
                     cv::FONT_HERSHEY_SIMPLEX, .5, color, 1, cv::LINE_AA);
     }
-}
-Json channelStats(const Channel& c, const Scheduler::Stats& s, double seconds) {
-    std::lock_guard<std::mutex> lock(c.mutex);
-    return {{"channel_id", c.id}, {"input", c.path.string()}, {"width", c.size.width}, {"height", c.size.height},
-        {"source_fps", c.fps}, {"advertised_frames", c.expected_frames}, {"grabbed", c.grabbed.load()},
-        {"decoded", c.decoded.load()}, {"decode_late_dropped", c.late_dropped.load()}, {"pool_dropped", c.pool_dropped.load()},
-        {"inference_count", c.inferred.load()}, {"accepted_results", c.accepted.load()},
-        {"stale_results", c.stale_results.load()}, {"output_frames", c.output_frames.load()},
-        {"recorded_frames", c.recorded.load()}, {"repeated_frames", c.repeated.load()},
-        {"output_ticks_skipped", c.output_skipped.load()},
-        {"detection_rate_skipped", c.rate_skipped.load()},
-        {"tracking", {{"prediction_frames", c.prediction_frames.load()}, {"correction_frames", c.correction_frames.load()},
-            {"predicted_boxes", c.predicted_boxes.load()}, {"lost_predictions", c.lost_boxes.load()}}},
-        {"detection_fps", seconds > 0 ? c.inferred / seconds : 0},
-        {"output_fps", seconds > 0 ? c.output_frames / seconds : 0},
-        {"core_results", {c.cores[0].load(), c.cores[1].load(), c.cores[2].load()}},
-        {"scheduler", {{"dispatched", s.dispatched}, {"replaced", s.replaced}, {"cancelled", s.cancelled},
-            {"pending", s.pending}, {"busy", s.busy}, {"eof", s.eof}}},
-        {"event_queue_peak", c.event_peak}, {"event_dropped", c.event_dropped.load()},
-        {"source_done", c.source_done.load()}, {"source_error", c.source_error},
-        {"output_error", c.output_error}, {"record_error", c.record_error},
-        {"timing", {{"decode", c.decode_ms.json()}, {"queue_wait", c.queue_ms.json()},
-            {"preprocess", c.preprocess_ms.json()}, {"infer", c.infer_ms.json()}, {"postprocess", c.postprocess_ms.json()},
-            {"source_to_result", c.result_ms.json()}, {"output_latency", c.output_ms.json()},
-            {"result_age", c.age_ms.json()}, {"record", c.record_ms.json()},
-            {"tracking", c.tracking_ms.json()}, {"track_detection_age", c.detection_age_ms.json()}}}};
 }
 } // namespace
 
@@ -207,16 +179,8 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
     std::ofstream resource_file(options.output_dir / "resources.jsonl");
     resource_file.exceptions(std::ios::badbit | std::ios::failbit);
     ResourceSampler sampler;
-    Json metadata{{"type", "multi_video"}, {"schema_version", 1}, {"channels", channels.size()}, {"workers", 3},
-        {"core_masks", masks}, {"model", config.model_path}, {"input_width", config.input_width}, {"input_height", config.input_height},
-        {"preprocess", "rga"}, {"decode", "opencv_ffmpeg_cpu"}, {"decoder_threads_per_channel", 1},
-        {"record_requested", options.record}, {"preview", preview}, {"epoch_monotonic_ms", start},
-        {"recorder", "opencv_jpeg85_system_avformat_avi"},
-        {"tracking", "bytetrack_native_kalman"}, {"detect_fps_limit", options.detect_fps},
-        {"frame_pool_per_channel", pool_size}, {"pending_per_channel", 1}, {"inflight_per_channel", 1},
-        {"event_capacity_per_channel", event_capacity}, {"snapshot_capacity_per_channel", history_capacity},
-        {"prediction_horizon_ms", options.track_max_age_ms}, {"recording_lag_limit_ms", recording_lag_limit_ms},
-        {"bgr_upload_reserved_bytes_per_worker", upload_capacity}, {"timing_policy", "source_index/source_fps; shared steady clock epoch"}};
+    const auto metadata = runMetadata(config, options, channels.size(), masks, preview, start, pool_size,
+                                      event_capacity, history_capacity, recording_lag_limit_ms, upload_capacity);
     {
         std::ofstream file(options.output_dir / "metadata.json"); file.exceptions(std::ios::badbit | std::ios::failbit);
         file << metadata.dump(2) << '\n';
@@ -228,34 +192,27 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                 try {
                     auto frame = std::move(task->value);
                     const double began = nowMs();
-                    c.queue_ms.add(began - frame.published_ms);
+                    c.stats.queue_ms.add(began - frame.published_ms);
                     auto tensor = processors[w]->prepare(*frame.image);
                     const double prepared = nowMs() - began;
                     frame.image.reset(); // RGA IM_SYNC has finished reading the CPU upload source.
                     if (callbacks.before_infer) callbacks.before_infer(w, c.id, frame.sequence);
                     auto result = engines[w]->infer(tensor, frame.sequence);
                     const double completed = nowMs();
-                    ++c.inferred; ++c.cores[w];
-                    c.preprocess_ms.add(prepared); c.infer_ms.add(result.infer_ms);
-                    c.postprocess_ms.add(result.postprocess_ms); c.result_ms.add(completed - frame.due_ms);
+                    ++c.stats.inferred; ++c.stats.cores[w];
+                    c.stats.preprocess_ms.add(prepared); c.stats.infer_ms.add(result.infer_ms);
+                    c.stats.postprocess_ms.add(result.postprocess_ms); c.stats.result_ms.add(completed - frame.due_ms);
                     bool accepted = false;
                     {
                         std::lock_guard<std::mutex> lock(c.mutex);
                         if (frame.sequence > c.watermark) {
                             c.history.push_back(c.tracker.updateAt(result.detections, frame.sequence, frame.media_ms));
                             if (c.history.size() > history_capacity) c.history.pop_front();
-                            c.watermark = frame.sequence; ++c.accepted; accepted = true;
-                        } else ++c.stale_results;
+                            c.watermark = frame.sequence; ++c.stats.accepted; accepted = true;
+                        } else ++c.stats.stale_results;
                     }
-                    Json detections = Json::array();
-                    for (const auto& d : result.detections) detections.push_back(detectionJson(d, config));
-                    c.event({{"type", "detection"}, {"channel_id", c.id}, {"source_frame_index", frame.sequence},
-                        {"media_timestamp_ms", frame.media_ms}, {"scheduled_monotonic_ms", frame.due_ms},
-                        {"completed_monotonic_ms", completed}, {"worker", w}, {"core_mask", masks[w]},
-                        {"width", c.size.width}, {"height", c.size.height}, {"accepted", accepted},
-                        {"queue_wait_ms", began - frame.published_ms}, {"preprocess_ms", prepared},
-                        {"infer_ms", result.infer_ms}, {"postprocess_ms", result.postprocess_ms},
-                        {"source_to_result_ms", completed - frame.due_ms}, {"detections", std::move(detections)}});
+                    c.event(detectionEvent(config, c.info(), frame.timing(), result, began, prepared, completed,
+                                           w, masks[w], accepted));
                     // tensor's lease is destroyed before this worker can reuse its RGB target.
                 } catch (const std::exception& e) { fail("worker " + std::to_string(w) + ": " + e.what()); }
                 scheduler.complete(c.id); c.changed.notify_all();
@@ -277,18 +234,18 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                                 throw std::runtime_error("decode ended before advertised EOF");
                             break;
                         }
-                        ++channel.grabbed; channel.last_source = index;
+                        ++channel.stats.grabbed; channel.last_source = index;
                         const double due = start + index * channel.period;
-                        if (nowMs() > due + channel.period) { ++channel.late_dropped; ++index; continue; }
+                        if (nowMs() > due + channel.period) { ++channel.stats.late_dropped; ++index; continue; }
                         std::shared_ptr<cv::Mat> image;
                         if (!index) image = channel.pool[0];
                         else {
                             image = channel.acquire();
-                            if (!image) { ++channel.pool_dropped; ++index; continue; }
+                            if (!image) { ++channel.stats.pool_dropped; ++index; continue; }
                             if (!channel.capture.retrieve(*image) || image->size() != channel.size || image->type() != CV_8UC3)
                                 throw std::runtime_error("decode failed or frame dimensions/type changed");
                         }
-                        channel.decode_ms.add(nowMs() - began); ++channel.decoded;
+                        channel.stats.decode_ms.add(nowMs() - began); ++channel.stats.decoded;
                         waitUntil(due);
                         if (stop) break;
                         Frame frame{std::move(image), index, index * channel.period, due, nowMs()};
@@ -301,7 +258,7 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                             frame.media_ms - last_submit_ms + .001 >= 1000 / options.detect_fps) {
                             last_submit_ms = frame.media_ms; submitted = index;
                             scheduler.put(channel.id, std::move(frame));
-                        } else ++channel.rate_skipped;
+                        } else ++channel.stats.rate_skipped;
                         channel.changed.notify_all();
                         ++index;
                     }
@@ -312,8 +269,8 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                 // or when the decoder dropped an overdue tail. No extra image history.
                 if (!stop) {
                     std::lock_guard<std::mutex> lock(channel.mutex);
-                    if (channel.decoded && channel.latest && channel.latest->sequence > submitted) {
-                        scheduler.put(channel.id, *channel.latest); --channel.rate_skipped;
+                    if (channel.stats.decoded && channel.latest && channel.latest->sequence > submitted) {
+                        scheduler.put(channel.id, *channel.latest); --channel.stats.rate_skipped;
                     }
                 }
                 channel.capture.release(); channel.source_done = true;
@@ -327,10 +284,7 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                 try {
                     std::ofstream jsonl(channel.directory / "results.jsonl");
                     jsonl.exceptions(std::ios::badbit | std::ios::failbit);
-                    Json info = metadata;
-                    info.update({{"channel_id", channel.id}, {"input", channel.path.string()}, {"source_fps", channel.fps},
-                                 {"width", channel.size.width}, {"height", channel.size.height}});
-                    jsonl << info.dump() << '\n'; jsonl.flush();
+                    jsonl << channelMetadata(metadata, channel.info()).dump() << '\n'; jsonl.flush();
                     auto& video = channel.recording;
                     int64_t tick = 0, last_drawn = -1;
                     int64_t last_correction = -1;
@@ -363,7 +317,7 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                         const int64_t current_tick = int64_t(std::floor((nowMs() - start) / channel.period));
                         if ((!options.record || channel.record_failed) && current_tick > tick) {
                             const int64_t advance = channel.source_done ? std::min(current_tick, last_source) : current_tick;
-                            if (advance > tick) { channel.output_skipped += advance - tick; tick = advance; }
+                            if (advance > tick) { channel.stats.output_skipped += advance - tick; tick = advance; }
                         }
                         std::optional<Frame> frame;
                         std::optional<TrackerSnapshot> snapshot;
@@ -385,7 +339,7 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                         const auto predictions = snapshot ? snapshot->predictDetailedAt(frame->media_ms, options.track_max_age_ms,
                             channel.size.width, channel.size.height) : std::vector<TrackPrediction>{};
                         const double tracking_time = nowMs() - before_tracking;
-                        channel.tracking_ms.add(tracking_time);
+                        channel.stats.tracking_ms.add(tracking_time);
                         std::vector<TrackedDetection> tracks;
                         size_t predicted_count = 0, lost_count = 0;
                         for (const auto& p : predictions) {
@@ -394,15 +348,15 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                             if (p.lost) ++lost_count;
                         }
                         const bool corrected = snapshot && snapshot->source_sequence > last_correction;
-                        if (corrected) { last_correction = snapshot->source_sequence; ++channel.correction_frames; }
+                        if (corrected) { last_correction = snapshot->source_sequence; ++channel.stats.correction_frames; }
                         const bool duplicate = frame->sequence == last_drawn;
-                        if (duplicate) ++channel.repeated;
+                        if (duplicate) ++channel.stats.repeated;
                         else {
-                            if (predicted_count) ++channel.prediction_frames;
-                            channel.predicted_boxes += predicted_count; channel.lost_boxes += lost_count;
-                            for (const auto& p : predictions) channel.detection_age_ms.add(p.detection_age_ms);
+                            if (predicted_count) ++channel.stats.prediction_frames;
+                            channel.stats.predicted_boxes += predicted_count; channel.stats.lost_boxes += lost_count;
+                            for (const auto& p : predictions) channel.stats.detection_age_ms.add(p.detection_age_ms);
                         }
-                        if (snapshot) channel.age_ms.add(frame->media_ms - snapshot->timestamp_ms);
+                        if (snapshot) channel.stats.age_ms.add(frame->media_ms - snapshot->timestamp_ms);
                         if (preview || (options.record && !channel.record_failed)) {
                             frame->image->copyTo(drawing);
                             drawTracks(drawing, tracks, channel.id, config);
@@ -423,48 +377,29 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                             } else {
                                 try {
                                     const double before_record = nowMs();
-                                    video->write(drawing, tick); ++channel.recorded;
-                                    channel.record_ms.add(nowMs() - before_record);
+                                    video->write(drawing, tick); ++channel.stats.recorded;
+                                    channel.stats.record_ms.add(nowMs() - before_record);
                                     if (nowMs() - (start + tick * channel.period) > recording_lag_limit_ms) {
                                         channel.recordFailure("recording write exceeded 250 ms lag limit"); video->finish();
                                     }
                                 } catch (const std::exception& e) { channel.recordFailure(e.what()); }
                             }
                         }
-                        Json values = Json::array();
-                        for (const auto& prediction : predictions) {
-                            const auto& t = prediction.track;
-                            auto row = detectionJson(t.detection, config); row["track_id"] = t.track_id;
-                            row["track_uid"] = std::to_string(channel.id) + ":" + std::to_string(t.track_id);
-                            row["last_detection_source_frame_index"] = prediction.last_detection_sequence;
-                            row["last_detection_timestamp_ms"] = prediction.last_detection_ms;
-                            row["detection_age_ms"] = prediction.detection_age_ms;
-                            row["prediction_ms"] = prediction.prediction_ms;
-                            row["center_stddev_px"] = prediction.center_stddev_px;
-                            row["state"] = prediction.lost ? "lost" : "tracked";
-                            row["predicted"] = prediction.detection_age_ms > 1e-6;
-                            values.push_back(std::move(row));
-                        }
-                        const double emitted = nowMs(); channel.output_ms.add(emitted - frame->due_ms);
-                        Json row{{"type", "frame"}, {"channel_id", channel.id}, {"output_index", tick},
-                            {"output_timestamp_ms", tick * channel.period}, {"source_frame_index", frame->sequence},
-                            {"media_timestamp_ms", frame->media_ms}, {"emitted_monotonic_ms", emitted},
-                            {"width", channel.size.width}, {"height", channel.size.height}, {"duplicate", duplicate},
-                            {"tracks_source", snapshot ? "kalman" : "empty"},
-                            {"tracking_ms", tracking_time}, {"detection_correction_applied", corrected},
-                            {"predicted_boxes", predicted_count}, {"lost_predictions", lost_count},
-                            {"detection_source_frame_index", snapshot ? snapshot->source_sequence : -1},
-                            {"detection_age_ms", snapshot ? Json(frame->media_ms - snapshot->timestamp_ms) : Json(nullptr)},
-                            {"tracks", std::move(values)}, {"record_active", options.record && !channel.record_failed}};
+                        auto values = trackRows(config, channel.id, predictions);
+                        const double emitted = nowMs(); channel.stats.output_ms.add(emitted - frame->due_ms);
+                        const FrameOutput output{tick, tick * channel.period, emitted, tracking_time, duplicate,
+                                                 corrected, options.record && !channel.record_failed,
+                                                 predicted_count, lost_count};
+                        const auto row = frameEvent(channel.info(), frame->timing(), output,
+                                                    snapshot ? &*snapshot : nullptr, std::move(values));
                         jsonl << row.dump() << '\n'; jsonl.flush();
-                        last_drawn = frame->sequence; ++channel.output_frames; ++tick;
+                        last_drawn = frame->sequence; ++channel.stats.output_frames; ++tick;
                     }
                     if (video) {
                         try { video->finish(); }
                         catch (const std::exception& e) { channel.recordFailure(e.what()); }
                     }
-                    jsonl << Json{{"type", "output_end"}, {"channel_id", channel.id},
-                        {"recorded_frames", channel.recorded.load()}, {"output_frames", channel.output_frames.load()}}.dump() << '\n';
+                    jsonl << channel.stats.outputEnd(channel.id).dump() << '\n';
                     jsonl.flush();
                 } catch (const std::exception& e) {
                     std::lock_guard<std::mutex> lock(channel.mutex);
@@ -484,9 +419,13 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                 stop_reason = signal_stop && *signal_stop ? "signal" : "duration"; requestStop();
             }
             if (time - sampled >= 1000) {
-                auto row = sampler.sample(); row["elapsed_ms"] = time - start; row["channels"] = Json::array();
-                auto stats = scheduler.stats();
-                for (size_t i = 0; i < channels.size(); ++i) row["channels"].push_back(channelStats(*channels[i], stats[i], (time - start) / 1000));
+                auto sample = sampler.sample();
+                const auto dispatch_stats = scheduler.stats();
+                std::vector<Json> channel_summaries;
+                channel_summaries.reserve(channels.size());
+                for (size_t i = 0; i < channels.size(); ++i)
+                    channel_summaries.push_back(channels[i]->summary(dispatch_stats[i], (time - start) / 1000));
+                const auto row = resourceEvent(std::move(sample), time - start, std::move(channel_summaries));
                 resource_file << row.dump() << '\n'; resource_file.flush(); sampled = time;
             }
             if (preview && time - shown >= 1000.0 / 30) {
@@ -498,8 +437,8 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                     channel.preview.copyTo(mosaic(rect));
                     const double seconds = (time - start) / 1000;
                     const std::string label = "CH" + std::to_string(i) + " out " +
-                        std::to_string(int(channel.output_frames / std::max(.001, seconds))) + " det " +
-                        std::to_string(int(channel.inferred / std::max(.001, seconds))) +
+                        std::to_string(int(channel.stats.output_frames / std::max(.001, seconds))) + " det " +
+                        std::to_string(int(channel.stats.inferred / std::max(.001, seconds))) +
                         (channel.source_done ? " EOF" : "") + (channel.output_failed || channel.record_failed || !channel.source_error.empty() ? " ERROR" : "");
                     cv::putText(mosaic, label, {rect.x + 8, rect.y + 24}, cv::FONT_HERSHEY_SIMPLEX, .55, {0,255,255}, 1);
                 }
@@ -520,26 +459,16 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
     requestStop(); join();
     if (preview) cv::destroyWindow("RK3588 four video");
     const double elapsed = nowMs() - start;
-    Json summary{{"schema_version", 1}, {"status", "completed"}, {"stop_reason", stop_reason},
-        {"tracking", "bytetrack_native_kalman"}, {"detect_fps_limit", options.detect_fps},
-        {"track_max_age_ms", options.track_max_age_ms},
-        {"fatal_error", fatal_error}, {"elapsed_ms", elapsed}, {"model", config.model_path},
-        {"cpu_percent", elapsed > 0 ? (cpuSeconds() - cpu_start) * 100000 / elapsed : 0}, {"channels", Json::array()}};
+    RunSummary run_summary(config, options, stop_reason, fatal_error, elapsed, cpu_start);
     const auto dispatch_stats = scheduler.stats();
-    uint64_t total = 0;
     for (size_t i = 0; i < channels.size(); ++i) {
-        auto& c = *channels[i];
-        auto stats = channelStats(c, dispatch_stats[i], elapsed / 1000);
-        if (!stats["source_error"].get<std::string>().empty() || c.output_failed || c.record_failed) summary["status"] = "failed";
-        total += c.inferred; summary["channels"].push_back(stats);
+        const auto& c = *channels[i];
+        const auto summary = c.summary(dispatch_stats[i], elapsed / 1000);
+        run_summary.addChannel(summary, c.stats.inferred, c.output_failed, c.record_failed);
         std::ofstream file(c.directory / "summary.json"); file.exceptions(std::ios::badbit | std::ios::failbit);
-        file << stats.dump(2) << '\n';
+        file << summary.dump(2) << '\n';
     }
-    if (!fatal_error.empty()) summary["status"] = "failed";
-    else if (summary["status"] != "failed" && stop_reason != "eof") summary["status"] = "stopped";
-    summary["inference_count"] = total;
-    summary["inference_fps"] = elapsed > 0 ? total * 1000 / elapsed : 0;
-    for (auto& row : summary["channels"]) row["dispatch_share"] = total ? row["inference_count"].get<double>() / total : 0;
+    auto summary = run_summary.finish(!fatal_error.empty(), stop_reason == "eof", elapsed);
     std::ofstream file(options.output_dir / "summary.json"); file.exceptions(std::ios::badbit | std::ios::failbit);
     file << summary.dump(2) << '\n';
     return summary;

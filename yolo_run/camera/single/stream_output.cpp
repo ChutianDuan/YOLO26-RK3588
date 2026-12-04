@@ -2,6 +2,7 @@
 #include "image/mpp_dma_buffer.h"
 #include "image/dma_buffer.h"
 #include "image/frame_lease.h"
+#include "metrics/stream_stats.h"
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -44,23 +45,6 @@ bool hasNal(const std::vector<uint8_t>& bytes, uint8_t type) {
     }
     return false;
 }
-struct Histogram {
-    std::array<uint64_t, 4097> bins{};
-    uint64_t count = 0;
-    double sum = 0, maximum = 0;
-    void add(double value) {
-        if (!std::isfinite(value) || value < 0) return;
-        ++count; sum += value; maximum = std::max(maximum, value);
-        ++bins[std::min<size_t>(4096, size_t(std::ceil(value)))];
-    }
-    nlohmann::json json() const {
-        auto percentile = [&](double p) { uint64_t n = 0; for (size_t i = 0; i < bins.size(); ++i) {
-            n += bins[i]; if (count && n >= std::ceil(count * p)) return i; } return size_t(0); };
-        return {{"count", count}, {"mean_ms", count ? sum / count : 0}, {"max_ms", maximum},
-            {"p50_ms", percentile(.5)}, {"p95_ms", percentile(.95)}, {"p99_ms", percentile(.99)},
-            {"quantile_resolution_ms", 1}, {"overflow_bin_ms", 4096}};
-    }
-};
 }
 struct EncodeFramePool::Slot {
     std::shared_ptr<DmaBuffer> dma = std::make_shared<DmaBuffer>(800U * 608U * 3 / 2, "/dev/dma_heap/system-uncached");
@@ -304,17 +288,14 @@ struct StreamOutput::Impl {
     std::atomic<bool> enabled{true};
     std::thread worker;
     mutable std::mutex mutex;
-    std::string status = "starting", error;
-    uint64_t submitted = 0, no_buffer = 0, encoded = 0, keys = 0, sent = 0, errors = 0;
-    Histogram conversion, encoding, latency;
-    double start = nowMs();
+    StreamStats stats;
     void run(uint16_t port, int bitrate, int timeout, const std::function<void()>& before, bool unpaced) {
         trace::thread(trace::Encoder);
         uint64_t encoding_frame = 0;
         try {
             MppH264Encoder encoder(bitrate, timeout);
             MpegTsOutput output(port);
-            { std::lock_guard<std::mutex> lock(mutex); status = "running"; }
+            { std::lock_guard<std::mutex> lock(mutex); stats.status = "running"; }
             bool force_idr = false;
             while (auto frame = pending.take()) {
                 encoding_frame = frame->stamp.frame_id;
@@ -330,15 +311,15 @@ struct StreamOutput::Impl {
                 const double completed = nowMs();
                 force_idr = !output.write(packet);
                 std::lock_guard<std::mutex> lock(mutex);
-                ++encoded; keys += packet.keyframe; sent = output.bytes(); errors = output.errors();
-                encoding.add(completed - begin); latency.add(completed - frame->stamp.latencyOrigin(unpaced));
+                ++stats.encoded; stats.keys += packet.keyframe; stats.sent = output.bytes(); stats.errors = output.errors();
+                stats.encoding.add(completed - begin); stats.latency.add(completed - frame->stamp.latencyOrigin(unpaced));
             }
-            std::lock_guard<std::mutex> lock(mutex); status = "stopped";
+            std::lock_guard<std::mutex> lock(mutex); stats.status = "stopped";
         } catch (const std::exception& e) {
             if (encoding_frame) trace::emit(trace::Error, trace::Encoded, encoding_frame);
             enabled.store(false); pending.close();
-            std::lock_guard<std::mutex> lock(mutex); status = "error"; error = e.what();
-            std::cerr << "stream disabled: " << error << '\n';
+            std::lock_guard<std::mutex> lock(mutex); stats.status = "error"; stats.error = e.what();
+            std::cerr << "stream disabled: " << stats.error << '\n';
         }
     }
 };
@@ -356,13 +337,13 @@ bool StreamOutput::submit(Renderer& renderer, const Stamp& stamp) {
     if (!image) {
         trace::emit(trace::Drop, trace::Encoded, stamp.frame_id, 0, 3);
         std::lock_guard<std::mutex> lock(i.mutex);
-        ++i.no_buffer;
+        ++i.stats.no_buffer;
         return false;
     }
     const double begin = nowMs();
     renderer.convertForEncode(*image);
     const bool ok = i.pending.put(StreamFrame{std::move(*image), stamp});
-    std::lock_guard<std::mutex> lock(i.mutex); i.submitted += ok; i.conversion.add(nowMs() - begin);
+    std::lock_guard<std::mutex> lock(i.mutex); i.stats.submitted += ok; i.stats.conversion.add(nowMs() - begin);
     return ok;
 }
 void StreamOutput::stop() {
@@ -372,10 +353,8 @@ void StreamOutput::stop() {
 }
 nlohmann::json StreamOutput::stats() const {
     const auto& i = *impl_; std::lock_guard<std::mutex> lock(i.mutex);
-    return {{"status", i.status}, {"error", i.error}, {"submitted", i.submitted}, {"encoded", i.encoded}, {"keyframes", i.keys},
-        {"pool_dropped", i.no_buffer}, {"pending_dropped", i.pending.dropped()}, {"shutdown_discarded", i.pending.cancelled()},
-        {"sent_bytes", i.sent}, {"send_errors", i.errors}, {"encoded_fps", i.encoded * 1000 / std::max(1.0, nowMs() - i.start)},
-        {"pool_capacity", 3}, {"queue_capacity", 1}, {"conversion", i.conversion.json()},
-        {"encoding", i.encoding.json()}, {"capture_to_encoded", i.latency.json()}};
+    const auto pending_dropped = i.pending.dropped();
+    const auto shutdown_discarded = i.pending.cancelled();
+    return i.stats.summary(pending_dropped, shutdown_discarded);
 }
 } // namespace yolo::live

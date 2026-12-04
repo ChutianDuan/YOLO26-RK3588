@@ -1,6 +1,6 @@
 #include "camera/single/v4l2_camera.h"
 #include "image/dma_buffer.h"
-#include "metrics/run_stats.h"
+#include "metrics/camera_stats.h"
 #include "model/yolo_engine.h"
 #include <charconv>
 #include <cerrno>
@@ -9,7 +9,6 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -52,16 +51,6 @@ cv::Mat rgbView(const TensorInput& t) {
     // 只构造带真实字节步长的外部视图；调用方另行持有 tensor owner 和 CPU READ 区间。
     return cv::Mat(d.height, d.width, CV_8UC3, d.data, size_t(d.width_stride) * 3);
 }
-Json timing(const TimingAggregate& t) {
-    return {{"count", t.count}, {"mean_ms", t.mean()}, {"max_ms", t.max_ms}};
-}
-Json detections(const std::vector<Detection>& values, const AppConfig& c) {
-    auto array = Json::array();
-    for (const auto& d : values)
-        array.push_back({{"class_id", d.class_id}, {"class_name", c.class_names.at(d.class_id)},
-                         {"score", d.score}, {"bbox", {d.x1, d.y1, d.x2, d.y2}}});
-    return array;
-}
 void snapshot(const std::filesystem::path& path, const TensorInput& tensor, const InferResult& result,
               const AppConfig& config) {
     // 截图是显式 CPU 读取用途；RGB→BGR 产生独立 Mat 后才结束 DMA-BUF READ 区间。
@@ -81,34 +70,6 @@ void snapshot(const std::filesystem::path& path, const TensorInput& tensor, cons
     if (!cv::imwrite(path.string(), bgr)) throw std::runtime_error("cannot save snapshot");
 }
 
-struct Resources {
-    uint64_t samples = 0;
-    size_t first_fd = 0, last_fd = 0, min_fd = 0, max_fd = 0;
-    double first_rss = 0, last_rss = 0, max_rss = 0, max_temp = 0;
-    Json sample() {
-        size_t fds = 0;
-        for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd")) { (void)entry; ++fds; }
-        uint64_t virtual_pages = 0, resident_pages = 0;
-        std::ifstream("/proc/self/statm") >> virtual_pages >> resident_pages;
-        const double rss = resident_pages * double(sysconf(_SC_PAGESIZE)) / 1048576.0;
-        double temp = 0;
-        for (const auto& entry : std::filesystem::directory_iterator("/sys/class/thermal")) {
-            if (entry.path().filename().string().rfind("thermal_zone", 0) != 0) continue;
-            double value = 0; std::ifstream(entry.path() / "temp") >> value;
-            temp = std::max(temp, value / 1000.0);
-        }
-        std::string load;
-        std::getline(std::ifstream("/sys/kernel/debug/rknpu/load"), load);
-        if (!samples++) { first_fd = min_fd = fds; first_rss = rss; }
-        last_fd = fds; min_fd = std::min(min_fd, fds); max_fd = std::max(max_fd, fds);
-        last_rss = rss; max_rss = std::max(max_rss, rss); max_temp = std::max(max_temp, temp);
-        return {{"fd_count", fds}, {"rss_mb", rss}, {"temperature_c", temp}, {"npu_load", load}};
-    }
-    Json summary() const {
-        return {{"samples", samples}, {"first_fd", first_fd}, {"last_fd", last_fd}, {"min_fd", min_fd}, {"max_fd", max_fd},
-                {"first_rss_mb", first_rss}, {"last_rss_mb", last_rss}, {"max_rss_mb", max_rss}, {"max_temperature_c", max_temp}};
-    }
-};
 uint64_t unsignedValue(const std::string& text) {
     uint64_t value = 0;
     const auto rc = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -178,29 +139,17 @@ int main(int argc, char** argv) {
         const auto format = camera->format();
         const auto geometry = resizeGeometry(800, 600, config);
         JsonLines writer(output);
-        writer.write({{"type", "camera"}, {"device", device}, {"requested_io", mode}, {"io_mode", "dmabuf"},
-                      {"model_path", config.model_path}, {"source_width", 800}, {"source_height", 600},
-                      {"model_width", config.input_width}, {"model_height", config.input_height}, {"num_classes", config.num_classes},
-                      {"labels_path", config.labels_path}, {"pixel_format", "YUYV"}, {"color_space", "BT.601 limited"},
-                      {"bytes_per_line", format.bytes_per_line}, {"size_image", format.size_image}, {"buffers", format.buffers},
-                      {"requested_fps", 15}, {"negotiated_fps", format.fps}, {"bbox_coordinates", "source_800x600"},
-                      {"padding", {{"top", geometry.top}, {"bottom", config.input_height - geometry.height - geometry.top},
-                          {"left", geometry.left}, {"right", config.input_width - geometry.width - geometry.left}, {"rgb", {114, 114, 114}}}},
-                      {"scale_x", geometry.transform.scale_x}, {"scale_y", geometry.transform.scale_y}});
+        writer.write(CameraStats::metadata(config, device, mode, format, geometry));
         std::cerr << "Camera dmabuf: 800x600 YUYV -> " << config.input_width << 'x' << config.input_height
                   << " RGB, negotiated " << format.fps << " FPS\n";
-        RunStats stats;
-        UsageTimer timer;
-        Resources resources;
-        TimingAggregate capture_wait, end_to_end, snapshot_timing;
-        uint64_t snapshot_bytes = 0;
+        CameraStats stats;
         const auto before = camera->counters();
         std::string error;
         try {
-            while (!stopping && (!limit || stats.frames < limit)) {
+            while (!stopping && (!limit || stats.frames() < limit)) {
                 const auto start = Clock::now();
                 auto frame = camera->next(&stopping);
-                capture_wait.add(elapsedMs(start));
+                stats.captureWait(elapsedMs(start));
                 if (!frame) break;
                 const auto prepare_start = Clock::now();
                 // RGA 同步读取 YUYV 源并写入独立 RGB；tensor 保留 RGB 当前帧的占用。
@@ -214,53 +163,27 @@ int main(int argc, char** argv) {
                 // 调用方也继续保留它直到本轮截图/统计结束，随后才允许下一帧覆盖 RGB。
                 auto result = engine.infer(tensor, sequence);
                 result.preprocess_ms = preprocess_ms;
-                stats.add(result); ++stats.frames;
+                stats.inferred(result);
                 const double latency = std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count() - timestamp;
-                end_to_end.add(latency);
-                writer.write({{"type", "frame"}, {"frame_index", stats.frames - 1}, {"sequence", sequence},
-                              {"timestamp_ms", timestamp}, {"timestamp_clock", driver_timestamp ? "v4l2_monotonic" : "host_monotonic"},
-                              {"width", 800}, {"height", 600}, {"model_width", config.input_width}, {"model_height", config.input_height},
-                              {"detections", detections(result.detections, config)}, {"preprocess_ms", preprocess_ms},
-                              {"infer_ms", result.infer_ms}, {"postprocess_ms", result.postprocess_ms}, {"latency_ms", latency}});
-                if (stats.frames == 1 && !picture.empty()) {
+                writer.write(stats.frameEvent(config, result, sequence, timestamp, driver_timestamp, latency));
+                if (stats.frames() == 1 && !picture.empty()) {
                     const auto snap_start = Clock::now();
                     snapshot(picture, tensor, result, config);
-                    snapshot_timing.add(elapsedMs(snap_start));
-                    snapshot_bytes = uint64_t(config.input_width) * config.input_height * 3;
+                    stats.snapshot(elapsedMs(snap_start), uint64_t(config.input_width) * config.input_height * 3);
                 }
-                if (stats.frames == 1 || stats.frames % 30 == 0 || (limit && stats.frames == limit)) {
-                    auto sample = resources.sample();
-                    sample["type"] = "resource"; sample["frame_count"] = stats.frames;
-                    writer.write(sample);
+                if (stats.frames() == 1 || stats.frames() % 30 == 0 || (limit && stats.frames() == limit)) {
+                    writer.write(stats.resourceEvent());
                 }
-                if (stats.frames % 150 == 0) std::cerr << "Processed " << stats.frames << " frames, " << stats.frames * 1000.0 / elapsedMs(timer.start) << " FPS\n";
+                if (stats.frames() % 150 == 0) std::cerr << "Processed " << stats.frames() << " frames, " << stats.runningFps() << " FPS\n";
             }
         } catch (const std::exception& e) { error = e.what(); }
         const auto after = camera->counters();
         // 结束循环后先 STREAMOFF；现有缓冲与 RKNN 注册随后按各自 RAII 顺序释放。
         camera->stop();
-        timer.finish(stats);
-        const double seconds = stats.elapsed_ms / 1000;
-        const uint64_t captured = after.dequeued - before.dequeued;
-        const double ts_elapsed = after.last_timestamp_ms - before.last_timestamp_ms;
-        const double observed_fps = before.dequeued && ts_elapsed > 0 ?
-            uint32_t(after.last_sequence - before.last_sequence) * 1000.0 / ts_elapsed :
-            (after.dequeued > 1 && after.last_timestamp_ms > after.first_timestamp_ms ?
-             uint32_t(after.last_sequence - after.first_sequence) * 1000.0 / (after.last_timestamp_ms - after.first_timestamp_ms) : 0);
-        writer.write({{"type", "summary"}, {"status", error.empty() ? (stopping ? "interrupted" : "completed") : "error"}, {"error", error},
-                      {"io_mode", "dmabuf"}, {"frame_count", stats.frames}, {"inference_count", stats.inference_count},
-                      {"dequeued_count", captured}, {"stale_dropped", after.stale_dropped - before.stale_dropped},
-                      {"corrupt_dropped", after.corrupt_dropped - before.corrupt_dropped}, {"driver_sequence_gaps", after.sequence_gaps - before.sequence_gaps},
-                      {"negotiated_fps", format.fps}, {"observed_source_fps", observed_fps}, {"dequeued_fps", seconds > 0 ? captured / seconds : 0},
-                      {"processing_fps", seconds > 0 ? stats.frames / seconds : 0}, {"inference_fps", seconds > 0 ? stats.inference_count / seconds : 0},
-                      {"elapsed_ms", stats.elapsed_ms}, {"cpu_percent", stats.cpu_percent}, {"peak_rss_mb", stats.peak_rss_mb},
-                      {"application_upload_bytes", 0},
-                      {"snapshot_conversion_count", snapshot_timing.count}, {"snapshot_conversion_output_bytes", snapshot_bytes},
-                      {"resources", resources.summary()},
-                      {"timing", {{"capture_wait", timing(capture_wait)}, {"preprocess", timing(stats.preprocess)}, {"infer", timing(stats.infer)},
-                                  {"postprocess", timing(stats.postprocess)}, {"capture_to_result", timing(end_to_end)}, {"snapshot", timing(snapshot_timing)}}}});
-        std::cerr << (error.empty() ? "Completed " : "Stopped with error: " + error + "; ") << stats.frames << " frames; "
-                  << (seconds > 0 ? stats.frames / seconds : 0) << " FPS; upload=" << 0 << " bytes; " << output << '\n';
+        stats.finishTiming();
+        writer.write(stats.summary(format, before, after, stopping, error));
+        std::cerr << (error.empty() ? "Completed " : "Stopped with error: " + error + "; ") << stats.frames() << " frames; "
+                  << stats.processingFps() << " FPS; upload=" << 0 << " bytes; " << output << '\n';
         return error.empty() ? 0 : 1;
     } catch (const std::exception& e) { std::cerr << "Error: " << e.what() << '\n'; return 1; }
 }

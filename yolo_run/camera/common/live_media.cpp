@@ -1,4 +1,5 @@
 #include "camera/common/live_media.h"
+#include "metrics/source_stats.h"
 #include "image/dma_buffer.h"
 #include "image/mpp_dma_buffer.h"
 #include "profiling/trace.h"
@@ -157,10 +158,7 @@ public:
             io(fd_, VIDIOC_QBUF, &b, "initial QBUF DMABUF");
         }
         auto type = f.type; io(fd_, VIDIOC_STREAMON, &type, "STREAMON"); streaming_ = true;
-        metadata_ = {{"source", "v4l2"}, {"device", device}, {"width", 800}, {"height", 600},
-            {"pixel_format", "MJPG"}, {"negotiated_fps", fps}, {"color_range", "BT601_full"},
-            {"buffers", 4}, {"size_image", p.sizeimage}, {"capture_io", "dmabuf"}, {"packet_pool_buffers", 8},
-            {"v4l2_colorspace", p.colorspace}, {"v4l2_quantization", p.quantization}, {"v4l2_ycbcr_enc", p.ycbcr_enc}};
+        metadata_ = CameraSourceStats::metadata(device, fps, p.sizeimage, p.colorspace, p.quantization, p.ycbcr_enc);
     }
     std::optional<EncodedFrame> next(const std::atomic<bool>& stop) override {
         unsigned timeouts = 0;
@@ -209,7 +207,7 @@ public:
             if (have_sequence_) {
                 const uint32_t delta = b.sequence - last_sequence_;
                 if (delta > 1 && delta < 0x80000000U) {
-                    gaps_ += delta - 1;
+                    stats_.gaps += delta - 1;
                     trace::emit(trace::Instant, trace::SourceGap, id, 0, delta - 1);
                 }
                 extended_sequence_ += delta;
@@ -217,7 +215,7 @@ public:
             last_sequence_ = b.sequence;
             if ((b.flags & V4L2_BUF_FLAG_ERROR) || b.bytesused < 4 || b.bytesused > size_image_) {
                 trace::emit(trace::Drop, trace::Rejected, id, 0, 1);
-                ++corrupt_;
+                ++stats_.corrupt;
                 if (++bad_run_ >= 12)
                     throw std::runtime_error("12 consecutive corrupt MJPEG frames");
                 continue;
@@ -227,7 +225,7 @@ public:
             const double timestamp = mono ? raw : nowMs();
             if (last_ts_ && timestamp <= last_ts_) {
                 trace::emit(trace::Drop, trace::Rejected, id, 0, 2);
-                ++timestamp_dropped_;
+                ++stats_.timestamp_dropped;
                 continue;
             }
             if (!first_ts_) first_ts_ = timestamp;
@@ -238,7 +236,7 @@ public:
             search.end();
             if (!spare) {
                 trace::emit(trace::Drop, trace::Decode, id, 0, 3);
-                ++pool_dropped_;
+                ++stats_.pool_dropped;
                 continue;
             }
             auto storage = std::exchange(buffers_[b.index], std::move(spare));
@@ -256,10 +254,7 @@ public:
     }
     Json info() const override { return metadata_; }
     Json counters() const override {
-        return {{"dequeued", dequeued_}, {"corrupt_dropped", corrupt_}, {"packet_pool_dropped", pool_dropped_},
-            {"timestamp_dropped", timestamp_dropped_}, {"driver_sequence_gaps", gaps_},
-            {"compressed_copy_bytes", 0}, {"observed_source_fps", last_ts_ > first_ts_ ?
-                (dequeued_ - 1 + gaps_) * 1000.0 / (last_ts_ - first_ts_) : 0}};
+        return stats_.counters(dequeued_, first_ts_, last_ts_);
     }
 private:
     v4l2_buffer buffer(unsigned index) const {
@@ -275,7 +270,8 @@ private:
     size_t size_image_ = 0;
     uint32_t last_sequence_ = 0;
     int64_t extended_sequence_ = 0;
-    uint64_t dequeued_ = 0, corrupt_ = 0, pool_dropped_ = 0, gaps_ = 0, timestamp_dropped_ = 0;
+    uint64_t dequeued_ = 0;
+    CameraSourceStats stats_;
     unsigned bad_run_ = 0;
     double first_ts_ = 0, last_ts_ = 0;
 };
@@ -320,7 +316,7 @@ public:
         std::ifstream file(path, std::ios::binary);
         if (!file.read(static_cast<char*>(storage->dma->data), bytes)) throw std::runtime_error("cannot read fixture JPEG");
         std::memset(static_cast<unsigned char*>(storage->dma->data) + bytes, 0, 256); write.finish();
-        ++count_; bytes_ += bytes;
+        ++count_; stats_.bytes += bytes;
         stamp.frame_id = count_;
         stamp.arrival_ms = nowMs();
         trace::emit(trace::Instant, trace::Capture, count_, 0, stamp.sequence);
@@ -333,8 +329,7 @@ public:
         return EncodedFrame{storage, bytes, stamp};
     }
     Json info() const override { return metadata_; }
-    Json counters() const override { return {{"dequeued", count_}, {"compressed_copy_bytes", bytes_},
-        {"observed_source_fps", count_ > 1 && last_original_ > base_ ? (count_ - 1) * 1000 / (last_original_ - base_) : 0}}; }
+    Json counters() const override { return stats_.counters(count_, base_, last_original_); }
 private:
     std::filesystem::path directory_;
     std::ifstream stream_;
@@ -344,7 +339,8 @@ private:
     std::optional<ReplayClock> clock_;
     double base_ = 0, start_ = 0, last_original_ = 0;
     int64_t last_sequence_ = -1;
-    uint64_t count_ = 0, bytes_ = 0;
+    uint64_t count_ = 0;
+    ReplaySourceStats stats_;
 };
 }
 std::unique_ptr<FrameSource> cameraSource(const std::string& device) {
