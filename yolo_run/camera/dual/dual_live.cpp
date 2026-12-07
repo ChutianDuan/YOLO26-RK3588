@@ -1,5 +1,6 @@
 #include "camera/dual/dual_live.h"
 #include "camera/common/live_media.h"
+#include "camera/dual/frame_pairer.h"
 #include "metrics/dual_live_stats.h"
 #include "npu/dual_npu.h"
 #include "profiling/sampler.h"
@@ -10,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <deque>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -43,6 +45,7 @@ double firstReplayTimestamp(const std::filesystem::path& manifest) {
 
 nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& options,
                            const volatile sig_atomic_t* signal_stop) {
+    FramePairer pairer(options.sync_tolerance_ms);
     if (options.preview && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
         throw std::runtime_error("preview needs a graphical session; use --preview off for headless runs");
     const auto& directory = options.output_dir;
@@ -61,12 +64,14 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
         const double origin = std::min(firstReplayTimestamp(options.inputs[0]), firstReplayTimestamp(options.inputs[1]));
         replay_start = nowMs() + 100;
         const ReplayClock clock{replay_start, origin};
-        for (int i = 0; i < 2; ++i) sources[i] = replaySource(options.inputs[i], true, clock);
+        for (int i = 0; i < 2; ++i)
+            sources[i] = replaySource(options.inputs[i], true, clock, FramePairer::queue_depth);
     } else {
-        for (int i = 0; i < 2; ++i) sources[i] = cameraSource(options.inputs[i]);
+        for (int i = 0; i < 2; ++i) sources[i] = cameraSource(options.inputs[i], FramePairer::queue_depth);
     }
 
     std::array<CameraState, 2> cameras;
+    std::mutex pairing_mutex;
     LatestSlot<Json> log(trace::PacketQueue, nullptr, 256);
     std::atomic<bool> capture_stop{false}, aborted{false};
     std::atomic<int> correction_left{2}, crop_workers_left{options.reid ? 2 : 0};
@@ -84,6 +89,10 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
         if (aborted.exchange(true)) return;
         capture_stop = true;
         scheduler.cancel();
+        {
+            std::lock_guard<std::mutex> lock(pairing_mutex);
+            pairer.cancel();
+        }
         for (auto& camera : cameras) {
             camera.packets.close();
             camera.previews.close();
@@ -134,17 +143,30 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
         for (const auto& update : updates) log.put(stats.associationEvent(update, now));
     };
 
+    // 采集线程和主循环共用这把锁，按配对顺序移交压缩包租约。
+    auto publishPairs = [&] {
+        while (auto pair = pairer.take(nowMs())) {
+            for (size_t id = 0; id < cameras.size(); ++id)
+                cameras[id].packets.put(std::move((*pair)[id]));
+        }
+    };
     auto capture = [&](int id) {
-        auto& camera = cameras[id];
         try {
             while (!capture_stop) {
                 auto packet = sources[id]->next(capture_stop);
                 if (!packet || capture_stop || packet->stamp.timestamp_ms >= end) break;
                 stats.captured(id, packet->stamp.timestamp_ms);
-                camera.packets.put(std::move(*packet));
+                std::lock_guard<std::mutex> lock(pairing_mutex);
+                if (aborted) return;
+                pairer.put(id, std::move(*packet));
+                publishPairs();
             }
+            std::lock_guard<std::mutex> lock(pairing_mutex);
+            if (aborted) return;
+            pairer.finish(id);
+            publishPairs();
+            if (pairer.finished()) for (auto& camera : cameras) camera.packets.finish();
         } catch (const std::exception& e) { fail("capture " + std::to_string(id) + ": " + e.what()); }
-        camera.packets.finish();
     };
 
     auto decode = [&](int id) {
@@ -276,6 +298,7 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
         npu.start({[&](int camera, const Stamp& stamp) { stats.inferred(camera, stamp); }, submitEmbedding, fail});
 
         std::array<Renderer, 2> renderers;
+        std::array<std::optional<DecodedFrame>, 2> preview_frames;
         cv::Mat canvas;
         if (options.preview) canvas = cv::Mat::zeros(600, 1600, CV_8UC3);
         double next_sample = 0;
@@ -283,17 +306,31 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
             const double now = nowMs();
             if (signal_stop && *signal_stop) { reason = "signal"; cancel(); break; }
             if (now >= end) { reason = "duration"; capture_stop = true; }
+            {
+                std::lock_guard<std::mutex> lock(pairing_mutex);
+                if (!aborted) publishPairs();
+            }
             if (now >= next_sample) {
                 sampler.sample();
                 if (!sampler.good()) throw std::runtime_error("resource sample write failed");
                 next_sample = now + 1000;
             }
             if (options.reid) logAssociations(now, false);
-            bool refreshed = false;
             for (int id = 0; options.preview && id < 2; ++id) {
+                if (auto frame = cameras[id].previews.take(false)) preview_frames[id] = std::move(frame);
+            }
+            bool refreshed = preview_frames[0] && preview_frames[1];
+            if (refreshed) {
+                const auto left = preview_frames[0]->stamp.pair_id, right = preview_frames[1]->stamp.pair_id;
+                if (left != right) {
+                    preview_frames[left < right ? 0 : 1].reset();
+                    refreshed = false;
+                }
+            }
+            for (int id = 0; refreshed && id < 2; ++id) {
                 auto& camera = cameras[id];
-                auto frame = camera.previews.take(false);
-                if (!frame) continue;
+                auto frame = std::move(preview_frames[id]);
+                preview_frames[id].reset();
                 std::optional<TrackerSnapshot> tracking;
                 {
                     std::lock_guard<std::mutex> lock(camera.snapshot_mutex);
@@ -321,7 +358,6 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
                 image.copyTo(canvas(cv::Rect(id * 800, 0, 800, 600)));
                 renderers[id].finish();
                 stats.previewed(id);
-                refreshed = true;
             }
             if (refreshed) { cv::imshow("RK3588 dual camera", canvas); preview_opened = true; }
             if (preview_opened) {
@@ -352,7 +388,7 @@ nlohmann::json runDualLive(const AppConfig& config, const DualLiveOptions& optio
                         camera.crop_frames.dropped(), scheduler.stats(id)};
         sources[id].reset();
     }
-    const auto summary = stats.summary(options, reason, error, log.dropped(), channels);
+    const auto summary = stats.summary(options, reason, error, log.dropped(), channels, pairer.stats());
     std::ofstream output(directory / "summary.json");
     output << summary.dump(2) << '\n';
     output.close();

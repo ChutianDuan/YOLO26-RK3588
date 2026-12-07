@@ -119,7 +119,7 @@ public:
         }
         if (fd_ >= 0) close(fd_);
     }
-    void initialize(const std::string& device) {
+    void initialize(const std::string& device, size_t extra_packet_slots) {
         fd_ = open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
         if (fd_ < 0) throw std::runtime_error("open camera " + device + ": " + std::strerror(errno));
         v4l2_capability caps{}; io(fd_, VIDIOC_QUERYCAP, &caps, "QUERYCAP");
@@ -149,8 +149,9 @@ public:
         io(fd_, VIDIOC_REQBUFS, &req, "REQBUFS DMABUF");
         if (req.count != 4) throw std::runtime_error("camera_live requires four DMA-BUF queue slots");
         // 四个槽交给 V4L2，其余槽供出队、等待解码和 MPP 在途包轮换；没有逐帧分配。
-        trace::emit(trace::Counter, trace::PoolCapacity, 0, 0, 8, trace::PacketPool);
-        pool_ = std::make_unique<PacketPool>(p.sizeimage, 8);
+        const size_t packet_slots = 8 + extra_packet_slots;
+        trace::emit(trace::Counter, trace::PoolCapacity, 0, 0, packet_slots, trace::PacketPool);
+        pool_ = std::make_unique<PacketPool>(p.sizeimage, packet_slots);
         size_image_ = p.sizeimage;
         for (unsigned i = 0; i < buffers_.size(); ++i) {
             buffers_[i] = pool_->acquire();
@@ -277,16 +278,18 @@ private:
 };
 class ReplaySource final : public FrameSource {
 public:
-    ReplaySource(const std::filesystem::path& path, bool paced, std::optional<ReplayClock> clock)
+    ReplaySource(const std::filesystem::path& path, bool paced, std::optional<ReplayClock> clock,
+                 size_t extra_packet_slots)
         : directory_(path.parent_path()), stream_(path), paced_(paced), clock_(clock) {
         std::string line;
         if (!std::getline(stream_, line)) throw std::runtime_error("empty replay manifest");
         metadata_ = Json::parse(line);
         if (metadata_.value("type", "") != "mjpeg_fixture" || metadata_.at("width") != 800 || metadata_.at("height") != 600)
             throw std::runtime_error("unsupported MJPEG fixture metadata");
-        pool_ = std::make_unique<PacketPool>(metadata_.value("max_packet_bytes", 800U * 600U * 2U));
+        const size_t packet_slots = 4 + extra_packet_slots;
+        pool_ = std::make_unique<PacketPool>(metadata_.value("max_packet_bytes", 800U * 600U * 2U), packet_slots);
         metadata_["source"] = paced_ ? "paced_replay" : "unpaced_replay";
-        trace::emit(trace::Counter, trace::PoolCapacity, 0, 0, 4, trace::PacketPool);
+        trace::emit(trace::Counter, trace::PoolCapacity, 0, 0, packet_slots, trace::PacketPool);
     }
     std::optional<EncodedFrame> next(const std::atomic<bool>& stop) override {
         std::string line;
@@ -343,12 +346,12 @@ private:
     ReplaySourceStats stats_;
 };
 }
-std::unique_ptr<FrameSource> cameraSource(const std::string& device) {
-    auto source = std::make_unique<CameraSource>(); source->initialize(device); return source;
+std::unique_ptr<FrameSource> cameraSource(const std::string& device, size_t extra_packet_slots) {
+    auto source = std::make_unique<CameraSource>(); source->initialize(device, extra_packet_slots); return source;
 }
 std::unique_ptr<FrameSource> replaySource(const std::filesystem::path& manifest, bool paced,
-                                         std::optional<ReplayClock> clock) {
-    return std::make_unique<ReplaySource>(manifest, paced, clock);
+                                         std::optional<ReplayClock> clock, size_t extra_packet_slots) {
+    return std::make_unique<ReplaySource>(manifest, paced, clock, extra_packet_slots);
 }
 
 class MjpegDecoder::Impl {

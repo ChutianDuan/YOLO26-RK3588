@@ -59,6 +59,8 @@ int main(int argc, char** argv) {
                 std::cout << "Usage: camera_multi_live (--device PATH --device PATH | --replay FILE --replay FILE)\n"
                     "  --output-dir NEW_DIR [--schedule shared|dedicated] [--reid on|off] [--preview on|off]\n"
                     "  [--osnet-model FP16_MODEL] [--warmup-seconds N] [--benchmark-seconds N]\n"
+                    "  [--sync-tolerance-ms MS] Maximum absolute timestamp gap for a frame pair (default: "
+                    << options.sync_tolerance_ms << " ms).\n"
                     "Uses YOLO26s COCO640 INT8 and OSNet x0.25 FP16. Default: shared, ReID on, preview off.\n";
                 return 0;
             }
@@ -67,7 +69,8 @@ int main(int argc, char** argv) {
             if (key == "--device") devices.emplace_back(argv[i]);
             else if (key == "--replay") replays.emplace_back(argv[i]);
             else if (key == "--output-dir" || key == "--schedule" || key == "--reid" || key == "--preview" ||
-                     key == "--osnet-model" || key == "--warmup-seconds" || key == "--benchmark-seconds") {
+                     key == "--osnet-model" || key == "--warmup-seconds" || key == "--benchmark-seconds" ||
+                     key == "--sync-tolerance-ms") {
                 if (!args.emplace(key, argv[i]).second) throw std::runtime_error("duplicate option " + key);
             } else throw std::runtime_error("unknown option " + key);
         }
@@ -97,6 +100,13 @@ int main(int argc, char** argv) {
             throw std::runtime_error("OSNet FP16 model unavailable: " + options.osnet_model.string());
         options.warmup_seconds = seconds(get("--warmup-seconds", "0"));
         options.benchmark_seconds = seconds(get("--benchmark-seconds", "0"));
+        if (const auto it = args.find("--sync-tolerance-ms"); it != args.end()) {
+            size_t consumed = 0;
+            options.sync_tolerance_ms = std::stod(it->second, &consumed);
+            if (consumed != it->second.size() || !std::isfinite(options.sync_tolerance_ms) ||
+                options.sync_tolerance_ms < 0)
+                throw std::runtime_error("--sync-tolerance-ms must be finite and nonnegative");
+        }
         auto config = yolo::loadAppConfig((source / "config/camera_coco640.yaml").string());
         config.model_path = (source / "../yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn").lexically_normal().string();
         cv::setNumThreads(1);

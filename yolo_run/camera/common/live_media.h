@@ -137,11 +137,11 @@ public:
     virtual nlohmann::json info() const = 0;
     virtual nlohmann::json counters() const = 0; // 采集生产者 join 后再读取，避免与计数写入竞争。
 };
-std::unique_ptr<FrameSource> cameraSource(const std::string& device);
+std::unique_ptr<FrameSource> cameraSource(const std::string& device, size_t extra_packet_slots = 0);
 // A shared epoch preserves capture offsets between manifests on a common recorded clock.
 struct ReplayClock { double host_start_ms, source_origin_ms; };
 std::unique_ptr<FrameSource> replaySource(const std::filesystem::path& manifest, bool paced = true,
-                                          std::optional<ReplayClock> clock = {});
+                                          std::optional<ReplayClock> clock = {}, size_t extra_packet_slots = 0);
 
 // 同一实例只由解码线程调用；MPP 按配置预分配 Surface，同步确认解码后发布共享 NV12。
 // 对象析构先停止/销毁 MPP Context；仍被消费者租用的 Surface 可独立延长存活期。

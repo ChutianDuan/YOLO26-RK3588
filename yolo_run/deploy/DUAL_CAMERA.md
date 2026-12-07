@@ -24,10 +24,14 @@ out=$(mktemp -d)
 env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_multi_live \
   --device "$cam0" --device "$cam1" --output-dir "$out/live" \
   --schedule shared --reid on --preview off \
-  --warmup-seconds 10 --benchmark-seconds 60
+  --sync-tolerance-ms 20 --warmup-seconds 10 --benchmark-seconds 60
 ```
 
 桌面环境可用 `--preview on` 查看两路并排画面。画面上的 `L` 是本路 ID，`G` 是全局 ID。`Ctrl+C`、预览窗口中的 `q` 或到达测量时长可结束运行。`--output-dir` 需要指向一个尚未创建的目录。
+
+## 帧配对
+
+两路 MJPEG 在解码前按源时间戳配对。`--sync-tolerance-ms` 默认为 20，配对要求绝对时间差不超过容差。程序按时间顺序比较目标帧前后的候选，每帧最多使用一次。每路最多保留两个待配帧，候选不足时最多等待约 50 ms。超差、等待过期或队列已满时丢弃旧帧。原时间戳继续用于跟踪和 ReID。预览只在同一对的两张画面都可用时刷新。配对精度以 V4L2 时间戳或出队时间为准，曝光同步取决于相机硬件。
 
 ## 回放与统计
 
@@ -49,6 +53,7 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD ./test/build-rk3588/bin/dual_inference_benc
 
 - `summary.json` 给出各路有效源帧、真实检测、覆盖率、采集到检测 P50/P95/P99、队列替换和 OSNet 统计。`thresholds_passed` 要求运行正常到达计量时长、两路检测均完成校正，且各路达到至少 29.5 FPS、至少 99% 覆盖率和不超过 150 ms 的检测 P99。
 - `events.jsonl` 的 `detection` 包括零目标帧。用 `(camera_id, frame_id, det_id)` 把异步 `association` 事件关联回原检测，`local_id` 仅在路内有效。`counted` 标记检测源帧是否属于计量窗。预览预测帧数在摘要单独统计。
+- 两路检测记录用 `pair_id` 查找同一对帧。解码或推理阶段过载时，一对帧可能只有一条检测记录。`summary.json` 的 `frame_sync` 记录全程配对数和最大时间差，各路的 `sync_dropped` 记录配对阶段丢帧数。
 - `samples.jsonl` 记录单调时间、CPU、RSS、可读取的温度、频率及 NPU 分核负载。JSONL 中 `rknn_run_ms` 是应用调用耗时。
 
 ## 缓冲与过载

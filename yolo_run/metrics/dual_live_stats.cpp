@@ -103,7 +103,8 @@ Json DualLiveStats::metadata(const AppConfig& config, const DualLiveOptions& opt
             {"sources", std::move(sources)}, {"model", config.model_path},
             {"osnet_model", options.reid ? options.osnet_model.string() : ""},
             {"schedule", options.shared ? "shared" : "dedicated"}, {"reid", options.reid},
-            {"window_start_ms", begin_ms_}, {"benchmark_seconds", benchmark_seconds_}};
+            {"window_start_ms", begin_ms_}, {"benchmark_seconds", benchmark_seconds_},
+            {"sync_tolerance_ms", options.sync_tolerance_ms}};
 }
 
 Json DualLiveStats::detectionEvent(int id, const DetectionResult& detection,
@@ -120,7 +121,7 @@ Json DualLiveStats::detectionEvent(int id, const DetectionResult& detection,
                          {"det_xyxy", boxJson(box)}, {"local_id", local_ids[i] ? Json(*local_ids[i]) : Json(nullptr)},
                          {"global_id", global_ids[i] ? Json(*global_ids[i]) : Json(nullptr)}});
     }
-    return {{"type", "detection"}, {"camera_id", id}, {"frame_id", stamp.frame_id},
+    return {{"type", "detection"}, {"camera_id", id}, {"frame_id", stamp.frame_id}, {"pair_id", stamp.pair_id},
             {"source_sequence", stamp.sequence}, {"timestamp_ms", stamp.timestamp_ms},
             {"timestamp_clock", stamp.clock}, {"counted", inWindow(stamp.timestamp_ms)},
             {"core", detection.core}, {"decode_ms", frame.decode_ms}, {"rga_ms", result.preprocess_ms},
@@ -154,7 +155,8 @@ Json DualLiveStats::detectionLatency(const Channel& channel) {
 
 Json DualLiveStats::summary(const DualLiveOptions& options, const std::string& stop_reason,
                             const std::string& error, uint64_t log_dropped,
-                            const std::array<ChannelSummary, 2>& inputs) const {
+                            const std::array<ChannelSummary, 2>& inputs,
+                            const FramePairer::Stats& pairing) const {
     Json channels = Json::array();
     bool passed = benchmark_seconds_ > 0 && stop_reason == "duration" && error.empty();
     for (size_t id = 0; id < channels_.size(); ++id) {
@@ -174,6 +176,7 @@ Json DualLiveStats::summary(const DualLiveOptions& options, const std::string& s
             {"valid_source_frames", camera.valid}, {"inferred", inferred}, {"corrected", camera.corrected},
             {"detection_fps", fps}, {"detection_coverage", coverage}, {"capture_to_detection_ms", latency},
             {"decoded", camera.decoded}, {"capture_queue_replaced", input.packets_replaced},
+            {"sync_dropped", pairing.dropped[id]},
             {"decode_pool_dropped", camera.decode_pool_dropped}, {"detection_queue_replaced", input.scheduler.replaced},
             {"preview_frames", camera.previews}, {"preview_queue_replaced", input.previews_replaced},
             {"predicted_frames", camera.predicted}, {"crop_frame_replaced", input.crop_frames_replaced},
@@ -185,7 +188,10 @@ Json DualLiveStats::summary(const DualLiveOptions& options, const std::string& s
     }
     return {{"status", error.empty() ? "completed" : "error"}, {"stop_reason", error.empty() ? stop_reason : "error"},
             {"error", error}, {"schedule", options.shared ? "shared" : "dedicated"}, {"reid", options.reid},
-            {"thresholds_passed", passed}, {"event_log_dropped", log_dropped}, {"channels", std::move(channels)}};
+            {"thresholds_passed", passed}, {"event_log_dropped", log_dropped},
+            {"frame_sync", {{"tolerance_ms", options.sync_tolerance_ms}, {"matched_pairs", pairing.matched},
+                            {"max_skew_ms", pairing.matched ? Json(pairing.max_skew_ms) : Json(nullptr)}}},
+            {"channels", std::move(channels)}};
 }
 
 }  // namespace yolo::live

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/dual/dual_live.h"
+#include "camera/dual/frame_pairer.h"
 #include "npu/dual_npu.h"
 #include <array>
 #include <atomic>
@@ -44,7 +45,8 @@ public:
     nlohmann::json associationEvent(const reid::Association& association, double now_ms);
     nlohmann::json summary(const DualLiveOptions& options, const std::string& stop_reason,
                            const std::string& error, uint64_t log_dropped,
-                           const std::array<ChannelSummary, 2>& channels) const;
+                           const std::array<ChannelSummary, 2>& channels,
+                           const FramePairer::Stats& pairing) const;
 
 private:
     struct Channel {
