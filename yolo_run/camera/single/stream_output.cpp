@@ -1,9 +1,9 @@
 #include "camera/single/stream_output.h"
 #include "image/mpp_dma_buffer.h"
 #include "image/dma_buffer.h"
-#include "image/frame_lease.h"
 #include "metrics/stream_stats.h"
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -19,6 +19,7 @@
 #include <mpp_frame.h>
 #include <mpp_meta.h>
 #include <mpp_packet.h>
+#include <mpp_task.h>
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/error.h>
@@ -28,6 +29,8 @@ extern "C" {
 namespace yolo::live {
 namespace {
 constexpr size_t PacketCapacity = 2U * 1024 * 1024;
+// 一个板端运行段只启动一个编码器。不能在同一进程反复隔离并堆积设备注册。
+std::atomic<bool> encoder_quarantined{false};
 void check(MPP_RET rc, const char* what) {
     if (rc != MPP_OK) throw std::runtime_error(std::string(what) + ": " + std::to_string(rc));
 }
@@ -48,7 +51,6 @@ bool hasNal(const std::vector<uint8_t>& bytes, uint8_t type) {
 }
 struct EncodeFramePool::Slot {
     std::shared_ptr<DmaBuffer> dma = std::make_shared<DmaBuffer>(800U * 608U * 3 / 2, "/dev/dma_heap/system-uncached");
-    std::weak_ptr<void> lease;
     Slot() {
         CpuAccess access(dma, DMA_BUF_SYNC_WRITE);
         std::memset(dma->data, 16, 800U * 608U);
@@ -59,15 +61,16 @@ struct EncodeFramePool::Slot {
 EncodeFramePool::EncodeFramePool() {
     trace::emit(trace::Counter, trace::PoolCapacity, 0, 0, 3, trace::EncodePool);
     for (auto &slot : slots_)
-        slot = std::make_shared<Slot>();
+        slot.initialize();
 }
 std::optional<Nv12FrameView> EncodeFramePool::acquire() {
     // 仅输出生产者调用 acquire；编码 Worker 只归还租约，不参与选槽。
-    for (auto& slot : slots_) if (slot->lease.expired() && slot->dma->healthy) {
-            auto owner = std::make_shared<FrameLease>(
-                trace::lease(slot, trace::EncodePool, &slot - slots_.data(), trace::currentFrame()));
-            slot->lease = owner;
-            return Nv12FrameView{owner, slot->dma, 800, 600, 800, 608, false};
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        auto slot = slots_[i].tryAcquire();
+        if (!slot || !slot->dma->healthy) continue;
+        // Holder 先记 Release，最后一份槽租约析构后才允许下一次 Acquire。
+        auto owner = trace::lease(slot, trace::EncodePool, i, trace::currentFrame());
+        return Nv12FrameView{owner, slot->dma, 800, 600, 800, 608, false};
     }
     return {};
 }
@@ -78,14 +81,14 @@ struct MppH264Encoder::Impl {
     std::map<int, MppDmaBuffer> bindings;
     std::shared_ptr<DmaBuffer> output_dma;
     MppDmaBuffer output_buffer;
-    MppPacket offered = nullptr;
+    bool initialized = false, recover_input = false;
     Nv12FrameView active;
     H264Packet output;
     double origin = -1, last_idr = -1;
     int64_t last_pts = -1;
 
     void init(int bitrate, int timeout) {
-        if (bitrate < 64000 || bitrate > 14000000 || timeout < 1 || timeout > 10000)
+        if (bitrate < 64000 || bitrate > 14000000 || timeout < 1 || timeout > MPP_POLL_MAX)
             throw std::runtime_error("invalid encoder bitrate/timeout");
         check(mpp_check_support_format(MPP_CTX_ENC, MPP_VIDEO_CodingAVC), "MPP H264 support");
         output.bytes.reserve(PacketCapacity);
@@ -96,6 +99,7 @@ struct MppH264Encoder::Impl {
         check(api->control(ctx, MPP_SET_INPUT_TIMEOUT, &wait), "encoder input timeout");
         check(api->control(ctx, MPP_SET_OUTPUT_TIMEOUT, &wait), "encoder output timeout");
         check(mpp_init(ctx, MPP_CTX_ENC, MPP_VIDEO_CodingAVC), "encoder mpp_init");
+        initialized = true;
         check(mpp_enc_cfg_init(&cfg), "encoder cfg init");
         check(api->control(ctx, MPP_ENC_GET_CFG, cfg), "encoder get cfg");
         auto set = [&](const char* name, int value) { check(mpp_enc_cfg_set_s32(cfg, name, value), name); };
@@ -124,11 +128,23 @@ struct MppH264Encoder::Impl {
         // 超时不代表 DMA 完成。reset/destroy 无法确认设备停止时，保留整个 Impl，
         // 包括注册和 active 帧租约；析构入口将其隔离至进程退出。
         if (ctx) {
-            if (api->reset(ctx) != MPP_OK) return false;
+            // 在 mpp_init 成功之前还没有硬件任务，reset 会因上下文未初始化失败。
+            if (initialized && api->reset(ctx) != MPP_OK) return false;
+            // 本机 MPP 的同步 put 可能在任务入队后等待输入归还时超时。
+            // 只回收确实返回到用户端口的帧。未处理的输入和未领取的输出包
+            // 由 MPP 的编码线程在退出时清理，不能在 destroy 后重复 deinit。
+            // 编码线程可能先响应 reset 再处理已经入队的输入，允许短时归还。
+            constexpr auto recovery_wait = static_cast<MppPollType>(1000);
+            if (recover_input && api->poll(ctx, MPP_PORT_INPUT, recovery_wait) == MPP_OK) {
+                MppTask task = nullptr;
+                MppFrame returned = nullptr;
+                if (api->dequeue(ctx, MPP_PORT_INPUT, &task) == MPP_OK && task &&
+                    mpp_task_meta_get_frame(task, KEY_INPUT_FRAME, &returned) == MPP_OK && returned)
+                    mpp_frame_deinit(&returned);
+            }
             if (mpp_destroy(ctx) != MPP_OK) return false;
             ctx = nullptr;
         }
-        if (offered) mpp_packet_deinit(&offered);
         active = {};
         bindings.clear();
         if (cfg) { mpp_enc_cfg_deinit(cfg); cfg = nullptr; }
@@ -137,6 +153,10 @@ struct MppH264Encoder::Impl {
         return true;
     }
     const H264Packet& encode(const StreamFrame& frame, bool force) {
+        // 超时后输入租约和输出包仍归上一次提交所有。禁止再次提交覆盖它们，
+        // 只能由 close() 在确认 MPP 已停止后归还。
+        if (active.owner)
+            throw std::runtime_error("encoder unusable after unconfirmed MPP completion");
         const auto& f = frame.image;
         if (!f.owner || !f.dma || !f.dma->healthy || f.full_range || f.width != 800 || f.height != 600 ||
             f.width_stride != 800 || f.height_stride != 608 || f.dma->size < 800U * 608U * 3 / 2 ||
@@ -159,22 +179,44 @@ struct MppH264Encoder::Impl {
         mpp_frame_set_color_range(input, MPP_FRAME_RANGE_MPEG);
         mpp_frame_set_colorspace(input, MPP_FRAME_SPC_SMPTE170M);
         mpp_frame_set_pts(input, pts); mpp_frame_set_buffer(input, it->second.get());
+        MppPacket offered = nullptr;
         try {
             check(mpp_packet_init_with_buffer(&offered, output_buffer.get()), "encoder packet init");
             mpp_packet_set_length(offered, 0);
             check(mpp_meta_set_packet(mpp_frame_get_meta(input), KEY_OUTPUT_PACKET, offered), "encoder output packet");
-            active = f; // 所有分片收齐到 EOI 前保留帧占用；异常时交给 close() 确认停止。
-            check(api->encode_put_frame(ctx, input), "encode_put_frame");
-        } catch (...) { mpp_frame_deinit(&input); throw; }
+        } catch (...) {
+            if (offered) mpp_packet_deinit(&offered);
+            mpp_frame_deinit(&input);
+            throw;
+        }
+        active = f; // 所有分片收齐到 EOI 前保留帧占用；异常时交给 close() 确认停止。
+        const auto submitted = api->encode_put_frame(ctx, input);
+        if (submitted != MPP_OK) {
+            // mpp_put_frame 在 enqueue 前取走 KEY_OUTPUT_PACKET。若仍能取回原包，
+            // 两个包装均尚未移交。否则不能凭超时返回值判断设备已用完 input。
+            MppPacket unclaimed = nullptr;
+            if (mpp_meta_get_packet(mpp_frame_get_meta(input), KEY_OUTPUT_PACKET, &unclaimed) == MPP_OK &&
+                unclaimed == offered) {
+                mpp_packet_deinit(&unclaimed);
+                mpp_frame_deinit(&input);
+            } else {
+                recover_input = true;
+            }
+            check(submitted, "encode_put_frame");
+        }
+        // 同步 put 成功归还输入。输出包由编码队列保管，直到 get 交付给调用方。
         mpp_frame_deinit(&input);
         output.bytes.clear(); output.pts90 = pts;
         bool complete = false;
         const double deadline = nowMs() + 10000; // Bounds even malformed endless partition output.
         while (!complete) {
             MppPacket packet = nullptr;
-            check(api->encode_get_packet(ctx, &packet), "encode_get_packet");
+            const auto received = api->encode_get_packet(ctx, &packet);
+            if (received != MPP_OK) {
+                if (packet) mpp_packet_deinit(&packet);
+                check(received, "encode_get_packet");
+            }
             if (!packet) throw std::runtime_error("encoder output timeout");
-            if (packet == offered) offered = nullptr;
             const auto length = mpp_packet_get_length(packet);
             complete = !mpp_packet_is_partition(packet) || mpp_packet_is_eoi(packet);
             const auto returned_pts = mpp_packet_get_pts(packet);
@@ -201,15 +243,19 @@ struct MppH264Encoder::Impl {
     }
 };
 MppH264Encoder::MppH264Encoder(int bitrate, int timeout) : impl_(std::make_unique<Impl>()) {
+    if (encoder_quarantined.load())
+        throw std::runtime_error("encoder quarantined after uncertain DMA completion");
     try { impl_->init(bitrate, timeout); }
-    catch (...) { if (!impl_->close()) (void)impl_.release(); throw; }
+    catch (...) { close(); throw; }
 }
-MppH264Encoder::~MppH264Encoder() {
+void MppH264Encoder::close() noexcept {
     if (impl_ && !impl_->close()) {
+        encoder_quarantined.store(true);
         std::cerr << "encoder DMA completion uncertain: quarantining its fixed buffers until process exit\n";
         (void)impl_.release();
     }
 }
+MppH264Encoder::~MppH264Encoder() { close(); }
 const H264Packet& MppH264Encoder::encode(const StreamFrame& f, bool idr) { return impl_->encode(f, idr); }
 
 struct MpegTsOutput::Impl {
@@ -350,6 +396,11 @@ void StreamOutput::stop() {
     if (!impl_) return;
     impl_->enabled.store(false); impl_->pending.close();
     if (impl_->worker.joinable()) impl_->worker.join();
+    if (encoder_quarantined.load()) {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->stats.status = "error";
+        if (impl_->stats.error.empty()) impl_->stats.error = "encoder DMA completion uncertain";
+    }
 }
 nlohmann::json StreamOutput::stats() const {
     const auto& i = *impl_; std::lock_guard<std::mutex> lock(i.mutex);

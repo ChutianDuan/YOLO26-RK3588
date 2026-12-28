@@ -1,6 +1,6 @@
 # YOLO26s COCO RK3588 models
 
-Project integration status (2026-11-18): the C++ application validates the split-output FP16 model with `yolo_run/config/camera_coco640.yaml`. The simulator results below cover host-side conversion. See [board deployment](../../yolo_run/deploy/COCO640.md) and the [on-board camera and replay measurements](../../README.md).
+Project integration status (2026-12-28). The C++ application accepts all three split exports with `yolo_run/config/camera_coco640.yaml`. The dual-camera default is INT8. See the [board tensor queries](../../handbook/results/rk3588-20261228.json), [single-image results](../../handbook/results/coco-bus-20261228.json) and [deployment guide](../../handbook/models.md). The simulator results below cover host-side conversion.
 
 Target: RK3588, RKNN-Toolkit2 2.5.0, matching Runtime 2.5.0.
 
@@ -32,3 +32,7 @@ Check tensor names/dimensions via rknn_query rather than assuming output order.
 Each build is checked with the host simulator on three original COCO128 images.
 This does not establish full COCO accuracy, board inference compatibility, latency,
 or throughput. See yolo26s_coco_rknn_report.json for hashes and simulation errors.
+
+The [interface record](yolo26s_coco_interface.json) uses paths relative to the original conversion project.
+Its three FP32 parity images also appear in the calibration list. See the
+[publication notes](../../handbook/models.md#历史-coco-转换记录与发布范围) for the path edits and evaluation limits.

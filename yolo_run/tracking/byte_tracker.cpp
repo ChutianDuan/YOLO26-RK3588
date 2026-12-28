@@ -316,18 +316,40 @@ std::vector<AssignmentMatch> hungarianAssign(
 ) {
     const size_t row_count = costs.size();
     const size_t col_count = row_count == 0 ? 0 : costs[0].size();
-    if (row_count == 0 || col_count == 0) {
-        return {};
+    if (!std::isfinite(threshold) || threshold < 0 || threshold > 1)
+        throw std::invalid_argument("expected an association threshold in [0,1]");
+
+    // 先去掉完全没有候选的行列。尤其是长期暂失的轨迹，不应扩大稠密分配。
+    std::vector<size_t> tracks, detections;
+    std::vector<bool> feasible(col_count);
+    for (size_t i = 0; i < row_count; ++i) {
+        if (costs[i].size() != col_count) throw std::invalid_argument("ragged association costs");
+        bool any = false;
+        for (size_t j = 0; j < col_count; ++j) {
+            const float cost = costs[i][j];
+            if (!std::isfinite(cost) || cost < 0) throw std::invalid_argument("invalid association cost");
+            if (cost <= threshold) {
+                feasible[j] = true;
+                any = true;
+            }
+        }
+        if (any) tracks.push_back(i);
     }
+    if (tracks.empty()) return {};
+    for (size_t j = 0; j < col_count; ++j)
+        if (feasible[j]) detections.push_back(j);
 
-    const bool transposed = row_count > col_count;
-    const size_t rows = transposed ? col_count : row_count;
-    const size_t cols = transposed ? row_count : col_count;
-
-    std::vector<std::vector<float>> matrix(rows, std::vector<float>(cols, 0.0F));
+    const bool transposed = tracks.size() > detections.size();
+    const size_t rows = std::min(tracks.size(), detections.size());
+    const size_t cols = std::max(tracks.size(), detections.size());
+    // 矩形分配固定选 rows 条边，任意部分匹配都可用未匹配项补齐。
+    // 越界边代价一致，等价于未分配。只在求解后过滤会让无效边挤掉合法匹配。
+    const float unmatched = threshold + 0.001F;
+    std::vector<std::vector<float>> matrix(rows, std::vector<float>(cols));
     for (size_t row = 0; row < rows; ++row) {
         for (size_t col = 0; col < cols; ++col) {
-            matrix[row][col] = transposed ? costs[col][row] : costs[row][col];
+            const float cost = costs[tracks[transposed ? col : row]][detections[transposed ? row : col]];
+            matrix[row][col] = cost <= threshold ? cost : unmatched;
         }
     }
 
@@ -386,10 +408,10 @@ std::vector<AssignmentMatch> hungarianAssign(
         }
         const size_t assigned_row = p[col] - 1;
         const size_t assigned_col = col - 1;
-        const size_t track_index = transposed ? assigned_col : assigned_row;
-        const size_t detection_index = transposed ? assigned_row : assigned_col;
+        const size_t track_index = tracks[transposed ? assigned_col : assigned_row];
+        const size_t detection_index = detections[transposed ? assigned_row : assigned_col];
         const float cost = costs[track_index][detection_index];
-        if (track_index < row_count && detection_index < col_count && cost <= threshold) {
+        if (cost <= threshold) {
             matches.push_back(AssignmentMatch{track_index, detection_index, cost});
         }
     }
@@ -424,7 +446,7 @@ float ByteTracker::boxIou(const Detection& a, const Detection& b) {
     if (union_area <= 0.0F) {
         return 0.0F;
     }
-    return inter_area / union_area;
+    return std::clamp(inter_area / union_area, 0.F, 1.F);
 }
 
 Detection ByteTracker::stateToDetection(
@@ -585,7 +607,8 @@ void ByteTracker::removeDuplicateTracks() {
 
         for (size_t lost_index = 0; lost_index < tracks_.size(); ++lost_index) {
             auto& lost = tracks_[lost_index];
-            if (lost.state != TrackState::Lost) {
+            // 高重叠的不同类别仍可能是遮挡关系，不能互相去重。
+            if (lost.state != TrackState::Lost || lost.detection.class_id != tracked.detection.class_id) {
                 continue;
             }
             if (boxIou(tracked.detection, lost.detection) < kDuplicateIouThreshold) {

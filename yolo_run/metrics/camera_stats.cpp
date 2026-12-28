@@ -9,9 +9,6 @@
 namespace yolo {
 using Json = nlohmann::json;
 namespace {
-Json timing(const TimingAggregate& t) {
-    return {{"count", t.count}, {"mean_ms", t.mean()}, {"max_ms", t.max_ms}};
-}
 Json detections(const std::vector<Detection>& values, const AppConfig& c) {
     auto array = Json::array();
     for (const auto& d : values)
@@ -52,6 +49,8 @@ Json CameraStats::metadata(const AppConfig& config, const std::string& device,
     return {{"type", "camera"}, {"device", device}, {"requested_io", mode}, {"io_mode", "dmabuf"},
                   {"model_path", config.model_path}, {"source_width", 800}, {"source_height", 600},
                   {"model_width", config.input_width}, {"model_height", config.input_height}, {"num_classes", config.num_classes},
+                  {"output_interface", config.output_interface}, {"labels", config.class_names},
+                  {"conf_threshold", config.conf_threshold}, {"class_conf_thresholds", config.class_conf_thresholds},
                   {"labels_path", config.labels_path}, {"pixel_format", "YUYV"}, {"color_space", "BT.601 limited"},
                   {"bytes_per_line", format.bytes_per_line}, {"size_image", format.size_image}, {"buffers", format.buffers},
                   {"requested_fps", 15}, {"negotiated_fps", format.fps}, {"bbox_coordinates", "source_800x600"},
@@ -61,7 +60,7 @@ Json CameraStats::metadata(const AppConfig& config, const std::string& device,
 }
 
 Json CameraStats::frameEvent(const AppConfig& config, const InferResult& result,
-                             uint32_t sequence, double timestamp, bool driver_timestamp, double latency) {
+                             int64_t sequence, double timestamp, bool driver_timestamp, double latency) {
     end_to_end_.add(latency);
     return {{"type", "frame"}, {"frame_index", run_.frames - 1}, {"sequence", sequence},
                   {"timestamp_ms", timestamp}, {"timestamp_clock", driver_timestamp ? "v4l2_monotonic" : "host_monotonic"},
@@ -78,17 +77,26 @@ Json CameraStats::resourceEvent() {
 }
 
 Json CameraStats::summary(const CameraFormat& format, const CameraCounters& before,
-                          const CameraCounters& after, bool stopping, const std::string& error) const {
+                          const CameraCounters& after, bool stopping, const std::string& error,
+                          bool capture_error, const std::string& shutdown_error) const {
     const double seconds = run_.elapsed_ms / 1000;
     const uint64_t captured = after.dequeued - before.dequeued;
     const double ts_elapsed = after.last_timestamp_ms - before.last_timestamp_ms;
-    const double observed_fps = before.dequeued && ts_elapsed > 0 ?
-        uint32_t(after.last_sequence - before.last_sequence) * 1000.0 / ts_elapsed :
-        (after.dequeued > 1 && after.last_timestamp_ms > after.first_timestamp_ms ?
-         uint32_t(after.last_sequence - after.first_sequence) * 1000.0 / (after.last_timestamp_ms - after.first_timestamp_ms) : 0);
-    return {{"type", "summary"}, {"status", error.empty() ? (stopping ? "interrupted" : "completed") : "error"}, {"error", error},
+    const double observed_fps = before.last_sequence >= 0 && ts_elapsed > 0 ?
+        (after.last_sequence - before.last_sequence) * 1000.0 / ts_elapsed :
+        (after.first_sequence >= 0 && after.last_timestamp_ms > after.first_timestamp_ms ?
+         (after.last_sequence - after.first_sequence) * 1000.0 / (after.last_timestamp_ms - after.first_timestamp_ms) : 0);
+    const auto& failure = error.empty() ? shutdown_error : error;
+    Json kind = nullptr;
+    if (!error.empty()) kind = capture_error ? "capture_io" : "pipeline";
+    else if (!shutdown_error.empty()) kind = "capture_shutdown";
+    Json result{{"type", "summary"}, {"status", failure.empty() ? (stopping ? "interrupted" : "completed") : "error"},
+                  {"error", failure}, {"error_kind", kind},
+                  {"retryable_capture_error", !error.empty() && capture_error},
                   {"io_mode", "dmabuf"}, {"frame_count", run_.frames}, {"inference_count", run_.inference_count},
                   {"dequeued_count", captured}, {"stale_dropped", after.stale_dropped - before.stale_dropped},
+                  {"sequence_dropped", after.sequence_dropped - before.sequence_dropped},
+                  {"timestamp_dropped", after.timestamp_dropped - before.timestamp_dropped},
                   {"corrupt_dropped", after.corrupt_dropped - before.corrupt_dropped}, {"driver_sequence_gaps", after.sequence_gaps - before.sequence_gaps},
                   {"negotiated_fps", format.fps}, {"observed_source_fps", observed_fps}, {"dequeued_fps", seconds > 0 ? captured / seconds : 0},
                   {"processing_fps", seconds > 0 ? run_.frames / seconds : 0}, {"inference_fps", seconds > 0 ? run_.inference_count / seconds : 0},
@@ -96,7 +104,9 @@ Json CameraStats::summary(const CameraFormat& format, const CameraCounters& befo
                   {"application_upload_bytes", 0},
                   {"snapshot_conversion_count", snapshot_timing_.count}, {"snapshot_conversion_output_bytes", snapshot_bytes_},
                   {"resources", resources_.summary()},
-                  {"timing", {{"capture_wait", timing(capture_wait_)}, {"preprocess", timing(run_.preprocess)}, {"infer", timing(run_.infer)},
-                              {"postprocess", timing(run_.postprocess)}, {"capture_to_result", timing(end_to_end_)}, {"snapshot", timing(snapshot_timing_)}}}};
+                  {"timing", {{"capture_wait", capture_wait_.timing()}, {"preprocess", run_.preprocess.timing()}, {"infer", run_.infer.timing()},
+                              {"postprocess", run_.postprocess.timing()}, {"capture_to_result", end_to_end_.timing()}, {"snapshot", snapshot_timing_.timing()}}}};
+    if (!shutdown_error.empty()) result["shutdown_error"] = shutdown_error;
+    return result;
 }
 } // namespace yolo

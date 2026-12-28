@@ -12,21 +12,15 @@ void StreamStats::Histogram::add(double value) {
     ++count_;
     sum_ += value;
     maximum_ = std::max(maximum_, value);
-    ++bins_[std::min<size_t>(4096, size_t(std::ceil(value)))];
+    latency_.add(value);
 }
 
 nlohmann::json StreamStats::Histogram::json() const {
-    auto percentile = [&](double p) {
-        uint64_t n = 0;
-        for (size_t i = 0; i < bins_.size(); ++i) {
-            n += bins_[i];
-            if (count_ && n >= std::ceil(count_ * p)) return i;
-        }
-        return size_t(0);
-    };
-    return {{"count", count_}, {"mean_ms", count_ ? sum_ / count_ : 0}, {"max_ms", maximum_},
-            {"p50_ms", percentile(.5)}, {"p95_ms", percentile(.95)}, {"p99_ms", percentile(.99)},
-            {"quantile_resolution_ms", 1}, {"overflow_bin_ms", 4096}};
+    auto result = latency_.timing();
+    result["mean_ms"] = count_ ? sum_ / count_ : 0;
+    result["max_ms"] = maximum_;
+    result["overflow_bin_ms"] = limit_ms + 1; // 保留旧工具使用的末桶标记。
+    return result;
 }
 
 nlohmann::json StreamStats::summary(uint64_t pending_dropped, uint64_t shutdown_discarded) const {

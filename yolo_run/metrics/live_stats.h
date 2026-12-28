@@ -1,12 +1,11 @@
 #pragma once
 
-#include <array>
+#include "metrics/stream_stats.h"
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <mutex>
-#include <nlohmann/json_fwd.hpp>
+#include <string>
 #include <sys/resource.h>
 
 namespace yolo {
@@ -35,6 +34,8 @@ public:
                                    size_t snapshot_history, size_t json_queue_capacity);
 
     double captured(double arrival_ms, const LiveOptions& options);
+    bool captureDeadlineReached(double now_ms, bool live_camera) const;
+    void captureTimedOut() { capture_timed_out_ = true; }
     void decoded(double decode_ms);
     void decodePoolDropped() { ++decode_pool_dropped_; }
     void stabilized(const StabilizationInfo& info);
@@ -59,6 +60,7 @@ public:
     void finishTiming();
     nlohmann::json summary(const LiveOptions& options, const QueueStats& queues,
                            nlohmann::json source, const StreamOutput* stream) const;
+    static void applyStop(nlohmann::json& summary, const std::string& error, bool signal, bool preview_closed);
 
 private:
     class Distribution {
@@ -67,10 +69,7 @@ private:
         nlohmann::json json() const;
     private:
         mutable std::mutex mutex_;
-        // 固定 1 ms 桶，放在堆上，长测无需保留每帧样本。
-        std::unique_ptr<std::array<uint64_t, 4097>> bins_ = std::make_unique<std::array<uint64_t, 4097>>();
-        uint64_t count_ = 0;
-        double sum_ = 0, maximum_ = 0;
+        StreamStats::Histogram latency_;
     };
 
     struct Resources {
@@ -90,6 +89,9 @@ private:
 
     // 采集、防抖、输出状态由对应阶段写入，主线程在 join 后汇总。
     double capture_origin_ = 0, capture_last_ = 0;
+    // 采集线程从首帧到达时刻推算终点，输出主循环只读，未设窗口时为 0。
+    std::atomic<double> capture_end_ms_{0};
+    bool capture_timed_out_ = false;
     uint64_t window_inputs_ = 0;
     uint64_t stabilization_frames_ = 0, stabilization_valid_ = 0;
     uint64_t stabilization_clamped_ = 0, stabilization_reset_ = 0;

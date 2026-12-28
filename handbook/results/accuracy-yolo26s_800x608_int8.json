@@ -1,0 +1,107 @@
+{
+  "model": "yolo26s_800x608_int8",
+  "run_id": "20261228-060239-video-b55946f96c",
+  "frames": 1210,
+  "candidate_counts": [
+    276911,
+    276911
+  ],
+  "changed_detection_arrays": 0,
+  "first_difference": null,
+  "predictions_sha256": [
+    "cd1f4c94def3b9f23639119b4061913d12210e7068e1336ece8ee90ee89a2f68",
+    "ead6d9ec86a1f0008271d5424c2f7d30ca60f62b2d1ee4d1d56c8a99cddc0843"
+  ],
+  "truth_sha256": "e9b395ba5576938ca814990dfc8657c21e0313d8de38f02c9e91d2bf61f1cb0f",
+  "source_sha256": "adea3374f6098607418006a6970b5e2bbb9dd84aecd94eaad7ffe6bb8a746912",
+  "model_sha256": "519648ba11461706826f4200e9a4ff27f5e760fcc7e3b7494e11481e352a5303",
+  "binary_sha256": "5a6abc6f0e75b7363e54f5600df865791bcea64047748522313f9498413a641f",
+  "labeled_frames": 202,
+  "candidate_floor": 0.001,
+  "confidence": 0.25,
+  "iou": 0.5,
+  "detection_inputs": {
+    "preprocess": "rga",
+    "input_width": 800,
+    "input_height": 608,
+    "num_classes": 10,
+    "output_interface": "split",
+    "use_letterbox": true,
+    "conf_threshold": 0.0010000000474974513,
+    "class_conf_thresholds": [],
+    "config_sha256": "0c4d126d1728f989302f1036ed1822e0730cae1b0792ff133cc7171f0921c161",
+    "labels_sha256": "b53fb9a8138f24767d46be09c3dbdbb1e78356b88c49dd3cd1c1b3091128b2c1"
+  },
+  "per_class": {
+    "person": {
+      "ground_truth": 2587,
+      "ap50": 0.26673278862458916,
+      "ap50_95": 0.06993906608451092
+    },
+    "rider": {
+      "ground_truth": 61,
+      "ap50": 0.1671503908923825,
+      "ap50_95": 0.06104433255811762
+    },
+    "car": {
+      "ground_truth": 497,
+      "ap50": 0.3592611402004765,
+      "ap50_95": 0.1638764861738795
+    },
+    "truck": {
+      "ground_truth": 1064,
+      "ap50": 0.4472814482362018,
+      "ap50_95": 0.16150352030661036
+    },
+    "bus": {
+      "ground_truth": 117,
+      "ap50": 0.07250076464409955,
+      "ap50_95": 0.022233061020181508
+    },
+    "train": {
+      "ground_truth": 0,
+      "ap50": null,
+      "ap50_95": null
+    },
+    "motor": {
+      "ground_truth": 0,
+      "ap50": null,
+      "ap50_95": null
+    },
+    "bike": {
+      "ground_truth": 74,
+      "ap50": 0.3835579824941805,
+      "ap50_95": 0.12098278395222353
+    }
+  },
+  "map50": [
+    0.28274741918198837,
+    0.28274741918198837
+  ],
+  "map50_95": [
+    0.09992987501592059,
+    0.09992987501592059
+  ],
+  "operating_point": [
+    {
+      "ground_truth": 4400,
+      "predictions": 2984,
+      "true_positives": 1500,
+      "false_positives": 1484,
+      "false_negatives": 2900,
+      "precision": 0.5026809651474531,
+      "recall": 0.3409090909090909,
+      "f1": 0.40628385698808234
+    },
+    {
+      "ground_truth": 4400,
+      "predictions": 2984,
+      "true_positives": 1500,
+      "false_positives": 1484,
+      "false_negatives": 2900,
+      "precision": 0.5026809651474531,
+      "recall": 0.3409090909090909,
+      "f1": 0.40628385698808234
+    }
+  ]
+}

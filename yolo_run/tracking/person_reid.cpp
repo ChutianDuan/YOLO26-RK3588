@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <opencv2/imgproc.hpp>
+#include <stdexcept>
 
 namespace yolo::reid {
 namespace {
@@ -15,18 +17,6 @@ constexpr double active_ms = 1000;
 float matchCost(const Embedding& a, const Embedding& b) {
     const float similarity = std::inner_product(a.begin(), a.end(), b.begin(), 0.F);
     return 1.F - std::clamp(similarity, -1.F, 1.F);
-}
-
-std::vector<AssignmentMatch> matchWithUnassigned(std::vector<std::vector<float>> costs) {
-    if (costs.empty()) return {};
-    const size_t columns = costs.front().size();
-    for (auto& row : costs) {
-        for (float& cost : row)
-            if (cost > max_cost) cost = forbidden;
-        // Explicit unassigned alternatives keep gated edges out of the solution.
-        row.resize(columns + costs.size(), max_cost + 0.001F);
-    }
-    return hungarianAssign(costs, max_cost);
 }
 }
 
@@ -55,6 +45,54 @@ bool normalize(Embedding& values) {
     const double norm = std::sqrt(sum);
     for (auto& value : values) value = static_cast<float>(value / norm);
     return true;
+}
+
+int64_t FeatureBatches::batchKey(double timestamp_ms) const {
+    const double index = (timestamp_ms - origin_ms_) / batch_ms;
+    if (!(index >= 0 && index < static_cast<double>(std::numeric_limits<int64_t>::max())))
+        throw std::invalid_argument("invalid ReID timestamp relative to batch origin");
+    // (1000.1 + 100) - 1000.1 略小于 100。用与 take() 相同的绝对边界
+    // 判断归属，避免减法舍入把边界帧划到上批，也不提前接纳边界前一帧。
+    const auto nearest = static_cast<int64_t>(std::round(index));
+    return timestamp_ms < origin_ms_ + nearest * batch_ms ? nearest - 1 : nearest;
+}
+
+CropLease FeatureBatches::advance(int camera, double timestamp, bool has_crops) {
+    const auto key = batchKey(timestamp);
+    auto& last = latest_.at(camera);
+    if (key < last) throw std::logic_error("out-of-order ReID tracker batch");
+    last = key;
+    if (!has_crops || key <= closed_) return {};
+    // The coordinator normally wakes every 4 ms. Bound retained state even if
+    // the optional display stalls. No frame or DMA lease is stored in the map.
+    if (batches_.size() >= 32 && !batches_.count(key)) return {};
+    auto& pending = batches_[key].pending;
+    auto lease = pending.lock();
+    if (!lease) pending = lease = std::make_shared<PendingCrops>();
+    return lease;
+}
+
+bool FeatureBatches::submit(Feature feature) {
+    const auto key = batchKey(feature.observation.timestamp_ms);
+    auto it = batches_.find(key);
+    if (it == batches_.end()) return false; // already timed out
+    it->second.features.push_back(std::move(feature));
+    return true;
+}
+
+std::optional<FeatureBatches::Ready> FeatureBatches::take(double now, bool flush) {
+    if (batches_.empty()) return {};
+    auto first = batches_.begin();
+    const auto key = first->first;
+    const double end = origin_ms_ + (key + 1) * batch_ms;
+    // A later tracker observation on BOTH cameras rules out new candidates.
+    // The token must also be gone, otherwise a crop can still produce a result.
+    const bool settled = std::min(latest_[0], latest_[1]) > key && first->second.pending.expired();
+    if (!flush && !settled && now < end + max_sample_age_ms) return {};
+    Ready result{end, std::move(first->second.features)};
+    closed_ = key;
+    batches_.erase(first);
+    return result;
 }
 
 void Associator::observe(int camera, int id, double timestamp) {
@@ -101,6 +139,18 @@ std::vector<Association> Associator::apply(std::vector<Feature> features, double
         owner = obs.local_id;
         locals_[obs.camera_id].at(obs.local_id).global_id = global_id;
     };
+    auto averageAt = [](const Local& local, double timestamp_ms, Embedding& mean) {
+        const Embedding* latest = nullptr;
+        mean.fill(0);
+        for (const auto& [time, sample] : local.recent) {
+            if (std::abs(timestamp_ms - time) > match_window_ms) continue;
+            latest = &sample;
+            for (size_t i = 0; i < mean.size(); ++i) mean[i] += sample[i];
+        }
+        if (!latest) return false;
+        if (!normalize(mean)) mean = *latest;
+        return true;
+    };
     for (auto& feature : features) {
         const auto& obs = feature.observation;
         auto& locals = locals_[obs.camera_id];
@@ -111,12 +161,9 @@ std::vector<Association> Associator::apply(std::vector<Feature> features, double
         local.recent.emplace_back(obs.timestamp_ms, feature.embedding);
         while (local.recent.size() > 3 || obs.timestamp_ms - local.recent.front().first > match_window_ms)
             local.recent.pop_front();
-        local.mean.fill(0);
-        for (const auto& sample : local.recent)
-            for (size_t i = 0; i < local.mean.size(); ++i) local.mean[i] += sample.second[i];
-        if (!normalize(local.mean)) local.mean = feature.embedding;
+        averageAt(local, obs.timestamp_ms, local.mean);
         if (!local.global_id) pending[obs.camera_id].push_back(result.size());
-        result.push_back({std::move(feature), local.global_id});
+        result.push_back({std::move(feature), local.global_id, local.global_id ? "retained" : "new"});
     }
 
     // Match against the opposite camera's gallery before allocating new identities.
@@ -132,17 +179,31 @@ std::vector<Association> Associator::apply(std::vector<Feature> features, double
         std::vector<std::vector<float>> costs(pending[camera].size(), std::vector<float>(gallery.size(), forbidden));
         for (size_t r = 0; r < costs.size(); ++r) {
             const auto& obs = result[pending[camera][r]].feature.observation;
+            const auto& query = locals_[camera].at(obs.local_id).mean;
             for (size_t c = 0; c < gallery.size(); ++c) {
-                const auto& opposite = locals_[other].at(globals_.at(gallery[c]).owners[other]);
-                if (!opposite.recent.empty() &&
-                    std::abs(obs.timestamp_ms - opposite.seen_ms) <= match_window_ms &&
-                    opposite.seen_ms - opposite.recent.back().first <= match_window_ms)
-                    costs[r][c] = matchCost(locals_[camera].at(obs.local_id).mean, opposite.mean);
+                const auto& owners = globals_.at(gallery[c]).owners;
+                // 在批次中途才满 1 秒的所有者，仍须保护早于到期时刻的观测。
+                if (owners[camera] &&
+                    obs.timestamp_ms - locals_[camera].at(owners[camera]).seen_ms <= active_ms) continue;
+                const auto& opposite = locals_[other].at(owners[other]);
+                // 结算时对侧跟踪器可能已处理更晚的小框。外观有效期只看本次查询
+                // 与样本的源时间，不能由未产生特征的后续观测缩短或延长。
+                if (opposite.recent.empty() ||
+                    std::abs(obs.timestamp_ms - opposite.recent.back().first) > match_window_ms) continue;
+                // 同批查询的源时刻也可能不同。只在部分样本越界时重算，保留对侧缓存。
+                if (obs.timestamp_ms - opposite.recent.front().first <= match_window_ms) {
+                    costs[r][c] = matchCost(query, opposite.mean);
+                } else {
+                    Embedding mean;
+                    if (averageAt(opposite, obs.timestamp_ms, mean)) costs[r][c] = matchCost(query, mean);
+                }
             }
         }
-        for (const auto& match : matchWithUnassigned(std::move(costs))) {
+        for (const auto& match : hungarianAssign(costs, max_cost)) {
             auto& row = result[pending[camera][match.row]];
             row.global_id = gallery[match.col];
+            row.method = "gallery";
+            row.similarity = 1.F - match.cost;
             bind(row.feature.observation, row.global_id);
         }
         auto& waiting = pending[camera];
@@ -158,10 +219,12 @@ std::vector<Association> Associator::apply(std::vector<Feature> features, double
             peers[a][b] = matchCost(locals_[0].at(left.local_id).mean, locals_[1].at(right.local_id).mean);
         }
     }
-    for (const auto& match : matchWithUnassigned(std::move(peers))) {
+    for (const auto& match : hungarianAssign(peers, max_cost)) {
         auto& left = result[pending[0][match.row]];
         auto& right = result[pending[1][match.col]];
         left.global_id = right.global_id = next_id_++;
+        left.method = right.method = "peer";
+        left.similarity = right.similarity = 1.F - match.cost;
         bind(left.feature.observation, left.global_id);
         bind(right.feature.observation, right.global_id);
     }

@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RK3588 · Pipeline Trace</title>
+<style>/*REPORT_STYLE*/</style><header><b>RK3588</b><span>Pipeline Trace</span><code id="run"></code></header><main>
+<h1>单路流水线分析</h1><p id="meta"></p><div class="stats" id="stats"></div><p id="coverage"></p><div class="warn" id="warnings"></div>
+<nav><a href="#timeline">时间线</a><a href="#inspector">单帧检查</a><a href="#resources">资源</a><a href="#latency">延迟</a><a href="#comparison">实验对比</a></nav>
+<section id="timeline"><h2>流水线时间线</h2><div class="controls"><button id="zin">放大</button><button id="zout">缩小</button><button id="left">向前</button><button id="right">向后</button><button id="fit">全程</button><label>分类<select id="view"><option>全部</option><option>应用线程</option><option>Worker / Context</option><option>队列</option><option>缓冲池</option><option>内核调度和中断</option></select></label><label>轨道<select id="lane"></select></label><label>游标 µs<input id="cursor" type="number" step="1"></label></div>
+<canvas id="time" aria-label="资源泳道时间线"></canvas><small>滚轮缩放，拖动平移，Shift 拖动选择区间。点击区间查看该帧，拖动竖线查看任意时刻。</small><details open><summary>游标快照</summary><div id="snap"></div></details></section>
+<section id="inspector"><h2>单帧检查</h2><label>Frame ID <input id="frame" type="number" min="1"></label> <button id="inspect">查看</button><p id="finfo"></p><canvas id="water"></canvas><div id="table" class="scroll"></div></section>
+<div class="grid"><section id="resources"><h2>资源监控</h2><select id="gauge"></select><canvas id="curve"></canvas><small id="sample"></small></section><section id="latency"><h2>端到端延迟</h2><select id="branch"><option value="detection_ms">检测</option><option value="output_ms">画面输出</option></select><canvas id="hist"></canvas><p id="percentiles"></p><div id="slow"></div></section></div>
+<section><h2>瓶颈分析</h2><div id="evidence"></div><details><summary>各阶段分布</summary><div id="dist"></div></details></section>
+<section id="comparison"><h2>实验对比</h2><label>添加 summary.json <input type="file" multiple id="compare" accept=".json"></label><div id="comparisons" class="scroll"></div><p id="overhead"></p></section>
+</main><script type="application/json" id="trace-data">__TRACE_PAYLOAD__</script><script>/*REPORT_SCRIPT*/</script></html>

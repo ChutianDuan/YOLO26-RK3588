@@ -18,14 +18,13 @@
 
 ## 构建与单张图验证
 
-用自己的图片路径替换 `/path/to/your-image.jpg`。
+本文示例从仓库根目录执行。将 `CAM_A` 设为采集节点，用自己的图片路径替换 `/path/to/your-image.jpg`。
 
 ```bash
-cd /home/yolo
 bash scripts/dev.sh build
 run_dir=$(mktemp -d)
 env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/yolo_run \
-  --config /home/yolo/yolo_run/config/camera_coco640.yaml \
+  --config yolo_run/config/camera_coco640.yaml \
   --input /path/to/your-image.jpg \
   --output "$run_dir/bus.jsonl" --annotated "$run_dir/bus.jpg"
 ```
@@ -33,10 +32,9 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/yolo_run \
 无图形桌面时验证摄像头，程序处理 300 个输出帧后退出，输出写入全新文件：
 
 ```bash
-cd /home/yolo/yolo_run
 out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./build-rk3588/camera_live \
-  --config /home/yolo/yolo_run/config/camera_coco640.yaml \
+env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live --device "$CAM_A" \
+  --config yolo_run/config/camera_coco640.yaml \
   --preview off --decoder mpp --max-frames 300 --output "$out/live.jsonl"
 ```
 
@@ -45,32 +43,29 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD ./build-rk3588/camera_live \
 
 ## 在本地电脑浏览器观看
 
-在板端三个终端分别手动运行。运行 `hostname -I`，选择观看端可以访问的板端局域网地址。复用已有 MediaMTX，无需安装系统服务。
+在板端三个终端分别手动运行。运行 `hostname -I`，选择观看端可以访问的板端局域网地址。此例使用独立的 MediaMTX，手工准备方法见[推流说明](STREAMING.md#构建与启动)。示例允许可达的客户端直接读取画面，仅在已获授权的隔离网络里启用。若只用工作台，运行 `bash scripts/dev.sh web` 即可。
 
 终端 A：
 
 ```bash
-cd /home/yolo/yolo_run
 read -r -p '输入观看端可访问的板端 IP：' board_ip
 MTX_WEBRTCADDITIONALHOSTS="$board_ip" \
-  ../tools/mediamtx/v1.21.2/mediamtx deploy/mediamtx.yml
+  tools/mediamtx/v1.21.2/mediamtx yolo_run/deploy/mediamtx.yml
 ```
 
 终端 B：
 
 ```bash
-cd /home/yolo/yolo_run
-/usr/bin/python3 deploy/publish_rtsp.py \
+/usr/bin/python3 yolo_run/deploy/publish_rtsp.py \
   --input-port 12340 --url rtsp://127.0.0.1:8554/camera1
 ```
 
 终端 C：
 
 ```bash
-cd /home/yolo/yolo_run
 out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./build-rk3588/camera_live \
-  --config /home/yolo/yolo_run/config/camera_coco640.yaml \
+env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live --device "$CAM_A" \
+  --config yolo_run/config/camera_coco640.yaml \
   --preview off --decoder mpp --stream on \
   --stream-port 12340 --stream-bitrate 2000000 --output "$out/stream.jsonl"
 ```
@@ -82,4 +77,4 @@ env -u LD_LIBRARY_PATH -u LD_PRELOAD ./build-rk3588/camera_live \
 
 ## 验证边界
 
-单张图可以对照 JSONL 与标注图检查类别和还原后的框。以上摄像头短测会记录实际检测数和输出帧数，输出可包含跟踪预测帧。板端已用真实 RGA 验证补边和 stride，并在同一份 RGB 上对照过 FP16 的 CPU 输入和 FD 输入。编码耗时计到板端编码完成，桌面浏览器实际呈现延迟需要在观看端测量。COCO640 的摄像头与回放条件及历史数据见 [项目 README](../../README.md)。
+单张图可以对照 JSONL 与标注图检查类别和还原后的框。以上摄像头短测会记录实际检测数和输出帧数，输出可包含跟踪预测帧。板端已用真实 RGA 验证补边和 stride，并在同一份 RGB 上对照过 FP16 的 CPU 输入和 FD 输入。编码耗时计到板端编码完成，桌面浏览器实际呈现延迟需要在观看端测量。COCO640 的摄像头与回放条件及历史数据见[历史基线](../../handbook/history.md)。新版 INT8 路径见[缓冲区检查](../../handbook/validation.md#如何核对-mpprgarknn-之间的缓冲)。

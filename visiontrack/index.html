@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#00786e">
+  <title>VisionTrack · 推理工作台</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap header">
+      <a class="brand" href="#work"><img src="/mark.svg" width="40" height="40" alt="">VisionTrack</a>
+      <nav aria-label="主导航">
+        <a href="#work" data-icon="playbox">推理工作台</a>
+        <a href="#models" data-icon="sliders">模型管理</a>
+        <a href="#lab" data-icon="chart">测试评估</a>
+        <a href="#monitor" data-icon="pulse">服务监控</a>
+      </nav>
+      <button id="service" class="plain" title="查看服务与实验状态"><i></i><span>连接中</span></button>
+      <button id="guide" class="plain" data-icon="book">使用指南</button>
+    </div>
+  </header>
+  <main class="wrap" id="main" tabindex="-1"><p>正在连接板端服务…</p></main>
+  <dialog id="dialog"></dialog>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

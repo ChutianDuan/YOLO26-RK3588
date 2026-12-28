@@ -1,0 +1,92 @@
+[
+  {
+    "run_id": "20261228-091514-multi-video-35042e0928",
+    "channels": [
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "265285fc8ffbaca232abe0f924f456d8b7660127cd0446cee2090937b3081247"
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "b09cf2c93ed5be975d311b3298e8eb64a71596c2efead18694f88461fc928c68"
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "1f27ef54202a7507241221259eb42bce0e188c81675da4dfef6afc80da7a495f"
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "1e6b57817122f688df229ce60577ac1cdd7f1af30ade92172308a168d76ca815"
+      }
+    ]
+  },
+  {
+    "run_id": "20261228-091514-multi-video-3e9c0e33fc",
+    "channels": [
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "2abdc2d90522c43d3f8edef6e1fdf61ff4bde8e0d6e7c122b296cce9531785af"
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "5c7241d618f998580bd3159a56f4f6638fe2f1b23fc623856e69fb803e954307"
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "c1c7e6b545489b04d5ac79e2f0fee150006b1737d19cb26d8365916b2e157b7f"
+      },
+      {
+        "width": 1280,
+        "height": 720,
+        "fps": "121000/4019",
+        "seconds": 10.030893,
+        "decoded": 302,
+        "repeated": 0,
+        "distinct_source_indices": 302,
+        "sha256": "4cc41b0415bfb92dde220d2a8d4b03d9a0de577cfb98c1204f9d6fe84a3502bd"
+      }
+    ]
+  }
+]

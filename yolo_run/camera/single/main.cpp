@@ -145,6 +145,7 @@ int main(int argc, char** argv) {
         CameraStats stats;
         const auto before = camera->counters();
         std::string error;
+        bool capture_error = false;
         try {
             while (!stopping && (!limit || stats.frames() < limit)) {
                 const auto start = Clock::now();
@@ -176,14 +177,25 @@ int main(int argc, char** argv) {
                 }
                 if (stats.frames() % 150 == 0) std::cerr << "Processed " << stats.frames() << " frames, " << stats.runningFps() << " FPS\n";
             }
+        } catch (const live::CaptureIoError& e) {
+            error = e.what();
+            capture_error = true;
         } catch (const std::exception& e) { error = e.what(); }
         const auto after = camera->counters();
-        // 结束循环后先 STREAMOFF；现有缓冲与 RKNN 注册随后按各自 RAII 顺序释放。
-        camera->stop();
+        // 帧数上限或信号退出后不再调用 next()，在这里检查最后一次 QBUF。
+        // 清理阶段的次生错误不能将先前的模型或写入故障误报成可重试断流。
+        std::string shutdown_error;
+        try {
+            camera->stop();
+        } catch (const live::CaptureIoError& e) {
+            // next() 已报告过的同一次延迟 QBUF 错误不重复记为停流故障。
+            if (error != e.what()) shutdown_error = std::string("YUYV stop: ") + e.what();
+        }
         stats.finishTiming();
-        writer.write(stats.summary(format, before, after, stopping, error));
-        std::cerr << (error.empty() ? "Completed " : "Stopped with error: " + error + "; ") << stats.frames() << " frames; "
+        writer.write(stats.summary(format, before, after, stopping, error, capture_error, shutdown_error));
+        const auto& failure = error.empty() ? shutdown_error : error;
+        std::cerr << (failure.empty() ? "Completed " : "Stopped with error: " + failure + "; ") << stats.frames() << " frames; "
                   << stats.processingFps() << " FPS; upload=" << 0 << " bytes; " << output << '\n';
-        return error.empty() ? 0 : 1;
+        return failure.empty() ? 0 : 1;
     } catch (const std::exception& e) { std::cerr << "Error: " << e.what() << '\n'; return 1; }
 }

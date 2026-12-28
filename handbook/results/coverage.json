@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "confidence": 0.25,
+  "iou": 0.5,
+  "class": "person",
+  "frames_per_input": 1210,
+  "annotated_per_input": 202,
+  "single_truth_sha256": "cbc923702890445dfd9954d77dd819f2159bb46dff16f7d73996bbb461129aa4",
+  "paired_truth_sha256": "005677309d8f47a58261a9317cf509ac3af24c1fadcbab4d143fab4183c073da",
+  "source_sha256": "adea3374f6098607418006a6970b5e2bbb9dd84aecd94eaad7ffe6bb8a746912",
+  "manifest_sha256": "276e3806f372e4613948517676f9c65e4302d92a714fb43988c0d15dda77da5f",
+  "jpeg_sequence_sha256": "e3066318ec1bb93ea91b4067cbd3d3dfcc76c1463768de6056d60fc736ac15ee",
+  "models": [
+    {
+      "model": "yolo26s_coco_fp16",
+      "model_sha256": "386cb69125156bc20bd5ee9dff75f7de472dfbed280b9a1d0bce94374f7cca45",
+      "dense": {
+        "run_id": "20261228-082507-single-replay-4b7f5cd077",
+        "prediction_sha256": "b65a896f90f7bc058eae6cd3244c83103f6c7c09ba8ad5478fc67606ad9f0a0f",
+        "ground_truth": 2587,
+        "predictions": 1511,
+        "true_positives": 1009,
+        "false_positives": 502,
+        "false_negatives": 1578,
+        "precision": 0.6677696889477167,
+        "recall": 0.3900270583687669,
+        "f1": 0.4924353343094192
+      },
+      "dual": [
+        {
+          "run_id": "20261228-082814-dual-replay-179ac99b45",
+          "prediction_sha256": "2ce93835807119bc70ff056bc1f216a80abb52fd528fee895c16e3f679c0f468",
+          "covered_labels": 99,
+          "missing_labels": 305,
+          "people_in_missing_frames": 3938,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 473,
+          "reference_tp_on_missing": 1545,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 684,
+            "true_positives": 473,
+            "false_positives": 211,
+            "false_negatives": 4701,
+            "precision": 0.6915204678362573,
+            "recall": 0.09141863161963665,
+            "f1": 0.1614885626493684
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-c8f1dc21e4",
+          "prediction_sha256": "c8e140a43a120b7b73436e2ee221d1611daeabc33c2d0c8913f62ae7016952da",
+          "covered_labels": 111,
+          "missing_labels": 293,
+          "people_in_missing_frames": 3754,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 563,
+          "reference_tp_on_missing": 1455,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 857,
+            "true_positives": 563,
+            "false_positives": 294,
+            "false_negatives": 4611,
+            "precision": 0.6569428238039673,
+            "recall": 0.10881329725550831,
+            "f1": 0.18670203946277567
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-1fbd3ee98c",
+          "prediction_sha256": "db0120af10256293c0ff7cca6cd2fafe3f5e131b8a02a0d6b3024cfd7bbc3409",
+          "covered_labels": 115,
+          "missing_labels": 289,
+          "people_in_missing_frames": 3698,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 571,
+          "reference_tp_on_missing": 1447,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 846,
+            "true_positives": 571,
+            "false_positives": 275,
+            "false_negatives": 4603,
+            "precision": 0.6749408983451537,
+            "recall": 0.11035948975647468,
+            "f1": 0.18970099667774087
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-d790697c6c",
+          "prediction_sha256": "fc61eb2f37d127c5f9725625eb26f92e95c4c3ecee91017d41422837c5c28deb",
+          "covered_labels": 118,
+          "missing_labels": 286,
+          "people_in_missing_frames": 3745,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 574,
+          "reference_tp_on_missing": 1444,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 852,
+            "true_positives": 574,
+            "false_positives": 278,
+            "false_negatives": 4600,
+            "precision": 0.6737089201877934,
+            "recall": 0.11093931194433707,
+            "f1": 0.19050779953534683
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-bcb4bb86b6",
+          "prediction_sha256": "02efffbf5d71ec9be318057a29de385c225a2b311cb31f7ae20df38500493322",
+          "covered_labels": 116,
+          "missing_labels": 288,
+          "people_in_missing_frames": 3690,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 586,
+          "reference_tp_on_missing": 1432,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 866,
+            "true_positives": 586,
+            "false_positives": 280,
+            "false_negatives": 4588,
+            "precision": 0.6766743648960739,
+            "recall": 0.11325860069578662,
+            "f1": 0.19403973509933775
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-9b2c2aa208",
+          "prediction_sha256": "3a52dd176165c5dcfeaced6a5e7cdeab0ab0cb8db2b5977fa48db9f62b8e5cdc",
+          "covered_labels": 113,
+          "missing_labels": 291,
+          "people_in_missing_frames": 3779,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 543,
+          "reference_tp_on_missing": 1475,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 820,
+            "true_positives": 543,
+            "false_positives": 277,
+            "false_negatives": 4631,
+            "precision": 0.6621951219512195,
+            "recall": 0.10494781600309239,
+            "f1": 0.18118118118118118
+          }
+        }
+      ]
+    },
+    {
+      "model": "yolo26s_coco_int8",
+      "model_sha256": "db181a50accc740a4c4e9b7349e14d594042df259be2fc81e37e69ba01d17eed",
+      "dense": {
+        "run_id": "20261228-082507-single-replay-eff47f34a9",
+        "prediction_sha256": "aca2eec6012c2fc862263294700f3fb2091ae886ca1b7ddb80771426d3ae82cd",
+        "ground_truth": 2587,
+        "predictions": 1466,
+        "true_positives": 742,
+        "false_positives": 724,
+        "false_negatives": 1845,
+        "precision": 0.5061391541609823,
+        "recall": 0.2868187089292617,
+        "f1": 0.36614853195164077
+      },
+      "dual": [
+        {
+          "run_id": "20261228-082814-dual-replay-a744e1b433",
+          "prediction_sha256": "db2d262c46870e9aaca5c6a335c3b7f5b6f6588f8e48728b8142bea20530d02b",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1484,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2932,
+            "true_positives": 1484,
+            "false_positives": 1448,
+            "false_negatives": 3690,
+            "precision": 0.5061391541609823,
+            "recall": 0.2868187089292617,
+            "f1": 0.36614853195164077
+          }
+        },
+        {
+          "run_id": "20261228-082814-dual-replay-8db4db5549",
+          "prediction_sha256": "033354889db8aafbbd23a5cd8537a069f8aca30e30b59b3d1e0059689d01b7f2",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1484,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2932,
+            "true_positives": 1484,
+            "false_positives": 1448,
+            "false_negatives": 3690,
+            "precision": 0.5061391541609823,
+            "recall": 0.2868187089292617,
+            "f1": 0.36614853195164077
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-3558461bf8",
+          "prediction_sha256": "66c73c5a72f9e276159a15aa86372227f537e6ada88d6331b534c2605d8e6902",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1484,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2932,
+            "true_positives": 1484,
+            "false_positives": 1448,
+            "false_negatives": 3690,
+            "precision": 0.5061391541609823,
+            "recall": 0.2868187089292617,
+            "f1": 0.36614853195164077
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-88f94fc366",
+          "prediction_sha256": "c3c4dd29b635b516697a99ae20fe93af2d92174f0e145e7c191b672ba979b226",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1484,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2932,
+            "true_positives": 1484,
+            "false_positives": 1448,
+            "false_negatives": 3690,
+            "precision": 0.5061391541609823,
+            "recall": 0.2868187089292617,
+            "f1": 0.36614853195164077
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-5faba7df1c",
+          "prediction_sha256": "468519a43772b102a66edb80c8dd97f7e691bc4780d720ba5fa8b1a402744be4",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1484,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2932,
+            "true_positives": 1484,
+            "false_positives": 1448,
+            "false_negatives": 3690,
+            "precision": 0.5061391541609823,
+            "recall": 0.2868187089292617,
+            "f1": 0.36614853195164077
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-3ae50b9268",
+          "prediction_sha256": "d7576833ad566fc3cf796f901afffb56a6def55909b5ea649e2ff6762442a795",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1484,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2932,
+            "true_positives": 1484,
+            "false_positives": 1448,
+            "false_negatives": 3690,
+            "precision": 0.5061391541609823,
+            "recall": 0.2868187089292617,
+            "f1": 0.36614853195164077
+          }
+        }
+      ]
+    },
+    {
+      "model": "yolo26s_coco_fp16_int8",
+      "model_sha256": "bc5ad1150397ccaf8a25132c7b59d1bb07c8539f2acc9cf4bf088877dbd05e11",
+      "dense": {
+        "run_id": "20261228-082507-single-replay-15a5ebe870",
+        "prediction_sha256": "4cdf028110245759c4352b1017ec64ee4964791e5a48d711f340a4352082171b",
+        "ground_truth": 2587,
+        "predictions": 1463,
+        "true_positives": 744,
+        "false_positives": 719,
+        "false_negatives": 1843,
+        "precision": 0.508544087491456,
+        "recall": 0.28759180517974486,
+        "f1": 0.3674074074074074
+      },
+      "dual": [
+        {
+          "run_id": "20261228-082814-dual-replay-611dbafd96",
+          "prediction_sha256": "dd2698c8d055fadcfac782507bed746e6a6c7c74baa01577b19655627afc471f",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1488,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2926,
+            "true_positives": 1488,
+            "false_positives": 1438,
+            "false_negatives": 3686,
+            "precision": 0.508544087491456,
+            "recall": 0.28759180517974486,
+            "f1": 0.3674074074074074
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-c7f92ace78",
+          "prediction_sha256": "c2da73d7d6dcb6a50036d20bb64bb4ab2309fe75e2bc28191d19f8dad61bb751",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1488,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2926,
+            "true_positives": 1488,
+            "false_positives": 1438,
+            "false_negatives": 3686,
+            "precision": 0.508544087491456,
+            "recall": 0.28759180517974486,
+            "f1": 0.3674074074074074
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-9f7ad51476",
+          "prediction_sha256": "f5234cf1d90aca0cd69d80b9fb29e4f7bc1fff747ff258be7e1b4bded49021c0",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1488,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2926,
+            "true_positives": 1488,
+            "false_positives": 1438,
+            "false_negatives": 3686,
+            "precision": 0.508544087491456,
+            "recall": 0.28759180517974486,
+            "f1": 0.3674074074074074
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-94c6fb5bf9",
+          "prediction_sha256": "6d44295c0de04972b15fdd77d2453f226c3fad22ca4cc027515f4c152d2b1731",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1488,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2926,
+            "true_positives": 1488,
+            "false_positives": 1438,
+            "false_negatives": 3686,
+            "precision": 0.508544087491456,
+            "recall": 0.28759180517974486,
+            "f1": 0.3674074074074074
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-48e3ad0e91",
+          "prediction_sha256": "b2dfe4bd128887ec34a689ee33d3973682c91f90b6c9af00d389c795cd1512e0",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1488,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2926,
+            "true_positives": 1488,
+            "false_positives": 1438,
+            "false_negatives": 3686,
+            "precision": 0.508544087491456,
+            "recall": 0.28759180517974486,
+            "f1": 0.3674074074074074
+          }
+        },
+        {
+          "run_id": "20261228-082815-dual-replay-f45201586b",
+          "prediction_sha256": "d59ca36fc27672ec0d8f778884ce83f1e49533483c2a1360e08d46948490760f",
+          "covered_labels": 404,
+          "missing_labels": 0,
+          "people_in_missing_frames": 0,
+          "changed_person_arrays": 0,
+          "reference_tp_on_covered": 1488,
+          "reference_tp_on_missing": 0,
+          "tp_delta_on_covered": 0,
+          "observed": {
+            "ground_truth": 5174,
+            "predictions": 2926,
+            "true_positives": 1488,
+            "false_positives": 1438,
+            "false_negatives": 3686,
+            "precision": 0.508544087491456,
+            "recall": 0.28759180517974486,
+            "f1": 0.3674074074074074
+          }
+        }
+      ]
+    }
+  ]
+}

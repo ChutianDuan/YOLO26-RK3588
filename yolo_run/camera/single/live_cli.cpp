@@ -1,6 +1,8 @@
 #include "camera/common/live_media.h"
+#include "image/preview_window.h"
+#include "camera/common/web_frames.h"
 #include "camera/single/live_pipeline.h"
-#include "profiling/trace.h"
+#include "metrics/trace.h"
 #include <charconv>
 #include <cmath>
 #include <csignal>
@@ -48,7 +50,7 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
                                    "--surface-count",   "--queue-policy",    "--replay-paced",
                                    "--worker-affinity", "--ordered-results", "--cpu-copy",
                                    "--packet-spsc",     "--packet-fifo",     "--benchmark-seconds",
-                                   "--warmup-seconds"};
+                                   "--warmup-seconds",   "--web-fps"};
         std::map<std::string, std::string> args;
         for (int i = 1; i < argc; ++i) {
             const std::string key(argv[i]);
@@ -65,6 +67,7 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
                        "  [--replay-paced on|off] [--worker-affinity on|off] [--ordered-results on|off]\n"
                        "  [--cpu-copy on|off] [--packet-spsc on|off] [--packet-fifo on|off]\n"
                        "  [--sample-ms 250] [--benchmark-seconds N] [--warmup-seconds N]\n"
+                       "  [--web-fps 0..30] Write a bounded MJPEG ring to frames/ next to output (default off).\n"
                        "Stabilization defaults on: 720x540 ROI zoomed to 800x600; boxes use stabilized "
                        "coordinates.\n"
                        "800x600 MJPEG, request 30 FPS; RGB model size/labels come from --config.\n"
@@ -90,8 +93,14 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
         // 模式优先级：命令行 > camera_live.json > LiveOptions 中的 split 兜底。
         // 参数值 "default" 特指 Runtime 默认核选择，不是省略 --npu-mode 的含义。
         LiveOptions options;
-        std::ifstream defaults(std::string(YOLO_SOURCE_DIR) + "/config/camera_live.json");
-        if (defaults) { nlohmann::json settings; defaults >> settings; options.npu_mode = settings.at("npu_mode"); }
+        if (!args.count("--npu-mode") && !args.count("--core-masks")) {
+            std::ifstream defaults(std::string(YOLO_SOURCE_DIR) + "/config/camera_live.json");
+            if (defaults) {
+                nlohmann::json settings;
+                defaults >> settings;
+                options.npu_mode = settings.at("npu_mode");
+            }
+        }
         options.npu_mode = get("--npu-mode", options.npu_mode);
         options.preview = toggle(get("--preview", "on"));
         const auto decoder = get("--decoder", "mpp");
@@ -114,7 +123,7 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
         if (options.detect_fps < 0 || options.detect_fps > 1000 || options.max_predict_ms < 0 || options.max_predict_ms > 1000)
             throw std::runtime_error("detect-fps must be 0..1000, max-predict-ms 0..1000");
         if (std::filesystem::exists(std::filesystem::symlink_status(options.output))) throw std::runtime_error("output must be a new file");
-        if (options.preview && !std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        if (options.preview && !PreviewWindow::hasDisplay())
             throw std::runtime_error("preview needs a graphical session; use --preview off for headless validation");
         if (dup2(STDERR_FILENO, STDOUT_FILENO) < 0) throw std::runtime_error("cannot route SDK output to stderr");
         struct sigaction action{}; action.sa_handler = signalStop; sigemptyset(&action.sa_mask);
@@ -155,7 +164,13 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
         options.warmup_seconds = number(get("--warmup-seconds", "0"));
         if (options.benchmark_seconds < 0 || options.warmup_seconds < 0)
             throw std::runtime_error("negative benchmark interval");
+        if (options.warmup_seconds && !options.benchmark_seconds)
+            throw std::runtime_error("--warmup-seconds requires a positive --benchmark-seconds");
         options.packet_fifo = toggle(get("--packet-fifo", "off"));
+        const auto web_fps = integer(get("--web-fps", "0"));
+        if (web_fps > 30) throw std::runtime_error("--web-fps must be in [0,30]");
+        options.web_fps = static_cast<unsigned>(web_fps);
+        const auto extra_slots = web_fps ? WebFrameRing::extra_packet_slots : 0;
         std::unique_ptr<trace::Session> trace_session;
         if (integer(get("--sample-ms", "250")) > 60000)
             throw std::runtime_error("--sample-ms exceeds 60000");
@@ -165,9 +180,9 @@ int yolo::live::runLiveCli(int argc, char** argv, const LiveCallbacks& callbacks
                                                              integer(get("--sample-ms", "250")));
         auto source =
             args.count("--replay")
-                ? replaySource(args.at("--replay"), !options.unpaced)
+                ? replaySource(args.at("--replay"), !options.unpaced, {}, extra_slots)
                 : cameraSource(
-                      get("--device", "/dev/v4l/by-id/usb-Generic_USB_Camera_200901010001-video-index0"));
+                      get("--device", "/dev/v4l/by-id/usb-Generic_USB_Camera_200901010001-video-index0"), extra_slots);
         if (trace_session) {
             utsname machine{};
             uname(&machine);

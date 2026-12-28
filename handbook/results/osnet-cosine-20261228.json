@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "reference": "osnet_x0_25_fp16.rknn",
+  "crop_source": "Bus person boxes from yolo26s_coco_fp16 and local handoff fixture. Separate sets, no inter-person similarity.",
+  "bus_crops_sha256": "88f0b25defae4fc3064982178af70a007c1d308a1925411509f8ae77bb85dfa4",
+  "handoff_truth_sha256": "2e5c1d4e4a1f68d3826fd919be17c9024dc6bf013d2e421d75bea158b53f5332",
+  "bus": [
+    {
+      "cosine_mean": 0.9928709016610696,
+      "cosine_min": 0.9914884536412139,
+      "crops": 4,
+      "model": "osnet_x0_25_int8_fp16.rknn",
+      "reference": "osnet_x0_25_fp16.rknn"
+    },
+    {
+      "cosine_mean": 0.9925307331076851,
+      "cosine_min": 0.9912384067729363,
+      "crops": 4,
+      "model": "osnet_x0_25_int8.rknn",
+      "reference": "osnet_x0_25_fp16.rknn"
+    }
+  ],
+  "handoff": [
+    {
+      "cosine_mean": 0.9936986929153534,
+      "cosine_min": 0.9932406758604422,
+      "crops": 3,
+      "model": "osnet_x0_25_int8_fp16.rknn",
+      "reference": "osnet_x0_25_fp16.rknn"
+    },
+    {
+      "cosine_mean": 0.9932216227491617,
+      "cosine_min": 0.9930042648983317,
+      "crops": 3,
+      "model": "osnet_x0_25_int8.rknn",
+      "reference": "osnet_x0_25_fp16.rknn"
+    }
+  ]
+}

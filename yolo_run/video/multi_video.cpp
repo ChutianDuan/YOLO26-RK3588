@@ -1,8 +1,13 @@
 #include "video/multi_video.h"
 #include "video/fair_scheduler.h"
+#include "camera/common/frame_sampler.h"
 #include "metrics/multi_stats.h"
+#include "metrics/run_stats.h"
 #include "video/mjpeg_recorder.h"
+#include "video/h264_source.h"
+#include "image/dma_buffer.h"
 #include "image/image_processing.h"
+#include "image/reusable_slot.h"
 #include "model/yolo_engine.h"
 #include "tracking/byte_tracker.h"
 #include <atomic>
@@ -11,7 +16,7 @@
 #include <iostream>
 #include <memory>
 #include <thread>
-#include <opencv2/highgui.hpp>
+#include "image/preview_window.h"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 #include <rknn_api.h>
@@ -20,23 +25,65 @@ namespace yolo::multi {
 namespace {
 constexpr size_t pool_size = 6, event_capacity = 64, history_capacity = 64;
 constexpr double recording_lag_limit_ms = 250;
+constexpr auto decode_timing_policy = "post_start_reads_including_drops_v1";
+
+void writeReport(const std::filesystem::path& path, const Json& report) {
+    try {
+        std::ofstream file(path);
+        file.exceptions(std::ios::badbit | std::ios::failbit);
+        file << report.dump(2) << '\n';
+        // Small reports may still be entirely buffered. A destructor cannot report ENOSPC.
+        file.close();
+    } catch (const std::ios_base::failure& error) {
+        throw std::runtime_error("cannot write " + path.filename().string() + ": " + error.what());
+    }
+}
+
 struct Frame {
+    // Exactly one input path is active. Copying a Frame retains its pixel lease.
     std::shared_ptr<const cv::Mat> image;
+    Nv12FrameView nv12;
     int64_t sequence = 0;
     double media_ms = 0, due_ms = 0, published_ms = 0;
     FrameTiming timing() const { return {sequence, media_ms, due_ms, published_ms}; }
 };
+// The detector never maps pixels for CPU reads. Only preview and MJPEG need a writable BGR view.
+void renderNv12(const Nv12FrameView& image, std::shared_ptr<DmaBuffer>& display) {
+    nv12SourceRegion(image);
+    const int stride = (image.width + 15) & ~15;
+    if (!display) display = std::make_shared<DmaBuffer>(size_t(stride) * image.height * 3);
+    if (!display->healthy || display->size != size_t(stride) * image.height * 3)
+        throw std::runtime_error("invalid multi-video display buffer");
+    auto source = wrapbuffer_handle(image.dma->handle, image.width, image.height, RK_FORMAT_YCbCr_420_SP,
+                                    image.width_stride, image.height_stride);
+    auto dest = wrapbuffer_handle(display->handle, image.width, image.height, RK_FORMAT_BGR_888, stride, image.height);
+    dest.color_space_mode = image.full_range ? IM_YUV_TO_RGB_BT601_FULL : IM_YUV_TO_RGB_BT601_LIMIT;
+    const auto checked = imcheck(source, dest, {}, {}, 0);
+    if (checked != IM_STATUS_SUCCESS && checked != IM_STATUS_NOERROR)
+        throw std::runtime_error(std::string("multi-video display layout: ") + imStrError(checked));
+    im_opt_t options{};
+    options.core = IM_SCHEDULER_RGA3_CORE0 | IM_SCHEDULER_RGA3_CORE1;
+    const auto status = improcess(source, dest, {}, {}, {}, {}, -1, nullptr, &options, IM_SYNC);
+    if (status != IM_STATUS_SUCCESS && status != IM_STATUS_NOERROR) {
+        std::cerr << "fatal: multi-video display RGA completion uncertain: " << imStrError(status) << '\n';
+        std::terminate();
+    }
+}
+
 using Scheduler = FairScheduler<Frame>;
 struct Channel {
     size_t id;
     std::filesystem::path path, directory;
     cv::VideoCapture capture;
+    // Members holding published frames are destroyed before the decoder and its MPP group.
+    std::unique_ptr<H264Source> h264;
     std::unique_ptr<MjpegRecorder> recording;
     cv::Size size;
     double fps = 0, expected_frames = 0, period = 0;
-    std::array<std::shared_ptr<cv::Mat>, pool_size> pool;
+    std::array<ReusableSlot<cv::Mat>, pool_size> pool;
     std::atomic<bool> source_done{false}, output_done{false}, output_failed{false}, record_failed{false};
-    std::atomic<int64_t> last_source{-1};
+    // Only resolved source slots may be emitted: published, or explicitly skipped by the decoder.
+    std::atomic<int64_t> ready_through{-1};
     ChannelStats stats;
     mutable std::mutex mutex;
     std::condition_variable changed;
@@ -49,24 +96,48 @@ struct Channel {
     cv::Mat preview;
     std::string source_error, output_error, record_error;
 
-    Channel(size_t number, const std::filesystem::path& file) : id(number), path(file) {
+    Channel(size_t number, const std::filesystem::path& file, const Options& options,
+            const volatile sig_atomic_t* signal) : id(number), path(file) {
+        StartupCancelled::check(signal);
         if (!std::filesystem::is_regular_file(file)) throw std::runtime_error("input must be a local regular file: " + file.string());
-        if (!capture.open(file.string(), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, 1,
+        if (options.decoder == "mpp") {
+            h264 = std::make_unique<H264Source>(file, signal);
+            fps = h264->fps();
+            expected_frames = advertisedFrameCount(h264->expectedFrames());
+            period = 1000 / fps;
+            size = h264->size();
+            auto first = h264->firstFrame(signal);
+            if (!first) throw std::runtime_error("video has no readable H.264 frames: " + file.string());
+            latest.emplace();
+            latest->nv12 = std::move(*first);
+            return;
+        }
+        if (!capture.open(file.string(), cv::CAP_FFMPEG, {cv::CAP_PROP_N_THREADS, options.decode_threads,
                 cv::CAP_PROP_OPEN_TIMEOUT_MSEC, 1000, cv::CAP_PROP_READ_TIMEOUT_MSEC, 1000}))
             throw std::runtime_error("cannot open video: " + file.string());
-        fps = capture.get(cv::CAP_PROP_FPS); expected_frames = capture.get(cv::CAP_PROP_FRAME_COUNT);
+        StartupCancelled::check(signal);
+        fps = capture.get(cv::CAP_PROP_FPS);
+        expected_frames = advertisedFrameCount(capture.get(cv::CAP_PROP_FRAME_COUNT));
         if (!std::isfinite(fps) || fps <= 0 || fps > 240) throw std::runtime_error("video FPS must be in (0,240]");
         period = 1000 / fps;
-        pool[0] = std::make_shared<cv::Mat>();
-        if (!capture.read(*pool[0]) || pool[0]->empty() || pool[0]->type() != CV_8UC3)
+        pool[0].initialize();
+        auto first = pool[0].tryAcquire();
+        if (!capture.read(*first) || first->empty() || first->type() != CV_8UC3)
             throw std::runtime_error("video has no readable BGR frames: " + file.string());
-        size = pool[0]->size();
+        StartupCancelled::check(signal);
+        size = first->size();
+        latest.emplace();
+        latest->image = std::move(first);
         if (size.width < 2 || size.height < 2 || size.width > 8192 || size.height > 8192)
             throw std::runtime_error("unsupported decoded video dimensions");
-        for (size_t i = 1; i < pool.size(); ++i) pool[i] = std::make_shared<cv::Mat>(size, CV_8UC3);
-        preview = cv::Mat::zeros(360, 640, CV_8UC3);
+        for (size_t i = 1; i < pool.size(); ++i) {
+            StartupCancelled::check(signal);
+            pool[i].initialize(size, CV_8UC3);
+        }
     }
-    ChannelInfo info() const { return {id, path, size.width, size.height, fps, expected_frames}; }
+    ChannelInfo info() const {
+        return {id, path, size.width, size.height, fps, expected_frames, h264 ? h264->rotationSlots() : 0};
+    }
     Json summary(const Scheduler::Stats& scheduler, double seconds) const {
         std::lock_guard<std::mutex> lock(mutex);
         return stats.summary(info(), {scheduler.dispatched, scheduler.replaced, scheduler.cancelled,
@@ -74,8 +145,7 @@ struct Channel {
                              {source_done, source_error, output_error, record_error}, seconds);
     }
     std::shared_ptr<cv::Mat> acquire() {
-        // Decoder alone examines this array; every external reference is a read lease.
-        for (auto& slot : pool) if (slot.use_count() == 1) return slot;
+        for (auto& slot : pool) if (auto image = slot.tryAcquire()) return image;
         return {};
     }
     void event(Json row) {
@@ -89,7 +159,15 @@ struct Channel {
     }
     void recordFailure(const std::string& error) {
         std::lock_guard<std::mutex> lock(mutex);
-        record_failed = true; if (record_error.empty()) record_error = error;
+        record_failed = true;
+        if (record_error.empty()) record_error = error;
+        else if (record_error != error) record_error += "; " + error;
+    }
+    void finishRecording() {
+        if (!recording) return;
+        try { recording->finish(); }
+        catch (const std::exception& e) { recordFailure(e.what()); }
+        recording.reset();
     }
 };
 void drawTracks(cv::Mat& canvas, const std::vector<TrackedDetection>& tracks, size_t channel, const AppConfig& config) {
@@ -112,49 +190,85 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
         throw std::runtime_error("--detect-fps must be in [0,240]");
     if (!std::isfinite(options.track_max_age_ms) || options.track_max_age_ms < 1 || options.track_max_age_ms > 1000)
         throw std::runtime_error("--track-max-age-ms must be in [1,1000]");
+    if (options.decoder != "opencv" && options.decoder != "mpp")
+        throw std::runtime_error("--decoder must be opencv or mpp");
+    if (options.decode_threads < 1 || options.decode_threads > 2 || (options.decoder == "mpp" && options.decode_threads != 1))
+        throw std::runtime_error("invalid OpenCV decoder thread count");
     if (options.preview != "auto" && options.preview != "on" && options.preview != "off") throw std::runtime_error("invalid preview mode");
-    const char* x_display = std::getenv("DISPLAY");
-    const char* wayland_display = std::getenv("WAYLAND_DISPLAY");
-    const bool display = (x_display && *x_display) || (wayland_display && *wayland_display);
+    const bool display = PreviewWindow::hasDisplay();
     if (options.preview == "on" && !display) throw std::runtime_error("preview needs a graphical session; use --preview off");
     const bool preview = options.preview == "on" || (options.preview == "auto" && display);
+    PreviewWindow window("RK3588 four video");
     if (std::filesystem::exists(options.output_dir)) throw std::runtime_error("output directory must be new: " + options.output_dir.string());
     cv::setNumThreads(config.opencv_threads);
     std::vector<std::unique_ptr<Channel>> channels;
     size_t upload_capacity = 0;
-    for (size_t i = 0; i < options.inputs.size(); ++i) {
-        channels.push_back(std::make_unique<Channel>(i, std::filesystem::absolute(options.inputs[i])));
-        const auto size = channels.back()->size;
-        if (options.record && (size.width % 2 || size.height % 2))
-            throw std::runtime_error("MJPG recording requires even decoded dimensions; use --record off");
-        upload_capacity = std::max(upload_capacity, size_t((size.width + 15) & ~15) * size.height * 3);
-    }
-    if (!options.output_dir.parent_path().empty()) std::filesystem::create_directories(options.output_dir.parent_path());
-    if (!std::filesystem::create_directory(options.output_dir)) throw std::runtime_error("cannot exclusively create output directory");
+    bool output_created = false;
+    auto createOutput = [&] {
+        if (!options.output_dir.parent_path().empty()) std::filesystem::create_directories(options.output_dir.parent_path());
+        if (!std::filesystem::create_directory(options.output_dir)) throw std::runtime_error("cannot exclusively create output directory");
+        output_created = true;
+    };
     std::array<std::unique_ptr<YoloEngine>, 3> engines;
     std::array<std::unique_ptr<ImagePreprocessor>, 3> processors;
     constexpr std::array<int, 3> masks{RKNN_NPU_CORE_0, RKNN_NPU_CORE_1, RKNN_NPU_CORE_2};
-    for (size_t i = 0; i < engines.size(); ++i) {
-        engines[i] = std::make_unique<YoloEngine>(config, masks[i]);
-        processors[i] = std::make_unique<ImagePreprocessor>(config, engines[i]->inputMemoryLayout());
-        processors[i]->reserveBgrSourceCapacity(upload_capacity);
-    }
-    for (auto& c : channels) {
-        c->directory = options.output_dir / ("stream_" + std::to_string(c->id));
-        std::filesystem::create_directory(c->directory);
-        // Encoder construction belongs to startup, outside the shared playback epoch.
-        if (options.record) {
-            try { c->recording = std::make_unique<MjpegRecorder>(c->directory / "annotated.avi", c->fps, c->size); }
-            catch (const std::exception& e) { c->recordFailure(e.what()); }
+    try {
+        for (size_t i = 0; i < options.inputs.size(); ++i) {
+            StartupCancelled::check(signal_stop);
+            channels.push_back(std::make_unique<Channel>(i, std::filesystem::absolute(options.inputs[i]), options, signal_stop));
+            if (preview) channels.back()->preview = cv::Mat::zeros(360, 640, CV_8UC3);
+            const auto size = channels.back()->size;
+            if (options.record && (size.width % 2 || size.height % 2))
+                throw std::runtime_error("MJPG recording requires even decoded dimensions; use --record off");
+            if (!channels.back()->h264)
+                upload_capacity = std::max(upload_capacity, size_t((size.width + 15) & ~15) * size.height * 3);
         }
+        createOutput();
+        for (size_t i = 0; i < engines.size(); ++i) {
+            StartupCancelled::check(signal_stop);
+            engines[i] = std::make_unique<YoloEngine>(config, masks[i]);
+            StartupCancelled::check(signal_stop);
+            processors[i] = std::make_unique<ImagePreprocessor>(config, engines[i]->inputMemoryLayout());
+            if (upload_capacity) processors[i]->reserveBgrSourceCapacity(upload_capacity);
+        }
+        for (auto& c : channels) {
+            StartupCancelled::check(signal_stop);
+            c->directory = options.output_dir / ("stream_" + std::to_string(c->id));
+            std::filesystem::create_directory(c->directory);
+            // Encoder construction belongs to startup, outside the shared playback epoch.
+            if (options.record) {
+                try { c->recording = std::make_unique<MjpegRecorder>(c->directory / "annotated.avi", c->fps, c->size); }
+                catch (const std::exception& e) { c->recordFailure(e.what()); }
+            }
+        }
+        StartupCancelled::check(signal_stop);
+    } catch (const StartupCancelled&) {
+        // No shared epoch or measured channels exist yet. Close any partially opened
+        // outputs and keep a real I/O failure visible even if cancellation follows.
+        std::string error;
+        for (auto& c : channels) {
+            c->finishRecording();
+            if (c->record_failed && error.empty()) error = "channel " + std::to_string(c->id) + ": " + c->record_error;
+        }
+        if (!output_created) createOutput();
+        RunSummary interrupted(config, options, "signal", error, 0, cpuSeconds());
+        auto summary = interrupted.finish(!error.empty(), false, 0);
+        summary["startup_cancelled"] = true;
+        writeReport(options.output_dir / "summary.json", summary);
+        return summary;
     }
     Scheduler scheduler(channels.size());
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false}, abort_output{false};
     std::mutex wait_mutex, failure_mutex;
     std::condition_variable wake;
     std::string fatal_error, stop_reason = "eof";
-    auto requestStop = [&] {
-        stop = true; scheduler.cancel(); wake.notify_all();
+    auto requestStop = [&](bool drain_output = false) {
+        {
+            std::lock_guard<std::mutex> lock(wait_mutex);
+            if (!drain_output) abort_output = true;
+            stop = true;
+        }
+        scheduler.cancel(); wake.notify_all();
         for (auto& c : channels) c->changed.notify_all();
     };
     auto fail = [&](const std::string& error) {
@@ -168,7 +282,10 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
     };
     // One shared epoch, established only after all contexts and buffers are ready.
     const double start = nowMs(), cpu_start = cpuSeconds();
-    for (auto& c : channels) { c->latest = Frame{c->pool[0], 0, 0, start, start}; c->initial = c->latest; }
+    for (auto& c : channels) {
+        c->latest->due_ms = c->latest->published_ms = start;
+        c->initial = c->latest;
+    }
     std::vector<std::thread> decoders, outputs, workers;
     auto join = [&] {
         for (auto& t : decoders) if (t.joinable()) t.join();
@@ -179,12 +296,11 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
     std::ofstream resource_file(options.output_dir / "resources.jsonl");
     resource_file.exceptions(std::ios::badbit | std::ios::failbit);
     ResourceSampler sampler;
-    const auto metadata = runMetadata(config, options, channels.size(), masks, preview, start, pool_size,
-                                      event_capacity, history_capacity, recording_lag_limit_ms, upload_capacity);
-    {
-        std::ofstream file(options.output_dir / "metadata.json"); file.exceptions(std::ios::badbit | std::ios::failbit);
-        file << metadata.dump(2) << '\n';
-    }
+    const size_t decode_slots = options.decoder == "mpp" ? H264Source::decode_capacity : pool_size;
+    auto metadata = runMetadata(config, options, channels.size(), masks, preview, start, decode_slots,
+                                event_capacity, history_capacity, recording_lag_limit_ms, upload_capacity);
+    metadata["decode_timing_policy"] = decode_timing_policy;
+    writeReport(options.output_dir / "metadata.json", metadata);
     try {
         for (size_t w = 0; w < engines.size(); ++w) workers.emplace_back([&, w] {
             while (auto task = scheduler.take()) {
@@ -193,9 +309,12 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                     auto frame = std::move(task->value);
                     const double began = nowMs();
                     c.stats.queue_ms.add(began - frame.published_ms);
-                    auto tensor = processors[w]->prepare(*frame.image);
+                    auto tensor = frame.image ? processors[w]->prepare(*frame.image)
+                                              : processors[w]->prepareNv12(frame.nv12);
                     const double prepared = nowMs() - began;
-                    frame.image.reset(); // RGA IM_SYNC has finished reading the CPU upload source.
+                    // IM_SYNC finished the read. An output thread may still own the same NV12.
+                    frame.image.reset();
+                    frame.nv12 = {};
                     if (callbacks.before_infer) callbacks.before_infer(w, c.id, frame.sequence);
                     auto result = engines[w]->infer(tensor, frame.sequence);
                     const double completed = nowMs();
@@ -218,48 +337,72 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                 scheduler.complete(c.id); c.changed.notify_all();
             }
         });
+        if (signal_stop && *signal_stop) { stop_reason = "signal"; requestStop(); }
         for (auto& owner : channels) {
             Channel& c = *owner;
             decoders.emplace_back([&, ptr = &c] {
                 auto& channel = *ptr;
                 int64_t index = 0;
                 int64_t submitted = -1;
-                double last_submit_ms = -1e30;
+                live::FrameSampler detect_rate(options.detect_fps, live::FrameSampler::Timing::FixedRate);
                 try {
                     while (!stop) {
-                        if (callbacks.before_decode) callbacks.before_decode(channel.id, index);
-                        const double began = nowMs();
-                        if (index && !channel.capture.grab()) {
-                            if (std::isfinite(channel.expected_frames) && index + 1 < channel.expected_frames)
-                                throw std::runtime_error("decode ended before advertised EOF");
+                        if (options.beyondWindow(index, channel.fps)) {
+                            // 末帧仍可在 NPU 执行，直到主线程到达共同截止时刻。
+                            std::unique_lock<std::mutex> lock(wait_mutex);
+                            wake.wait(lock, [&] { return stop.load(); });
                             break;
                         }
-                        ++channel.stats.grabbed; channel.last_source = index;
-                        const double due = start + index * channel.period;
-                        if (nowMs() > due + channel.period) { ++channel.stats.late_dropped; ++index; continue; }
-                        std::shared_ptr<cv::Mat> image;
-                        if (!index) image = channel.pool[0];
-                        else {
-                            image = channel.acquire();
-                            if (!image) { ++channel.stats.pool_dropped; ++index; continue; }
-                            if (!channel.capture.retrieve(*image) || image->size() != channel.size || image->type() != CV_8UC3)
-                                throw std::runtime_error("decode failed or frame dimensions/type changed");
-                        }
-                        channel.stats.decode_ms.add(nowMs() - began); ++channel.stats.decoded;
-                        waitUntil(due);
+                        if (callbacks.before_decode) callbacks.before_decode(channel.id, index);
                         if (stop) break;
-                        Frame frame{std::move(image), index, index * channel.period, due, nowMs()};
+                        const double began = nowMs();
+                        std::optional<Nv12FrameView> nv12;
+                        if (index && channel.h264) nv12 = channel.h264->next(stop);
+                        if (index && (channel.h264 ? !nv12 : !channel.capture.grab())) {
+                            if (!stop) channel.stats.reachedEof(channel.expected_frames);
+                            break;
+                        }
+                        ++channel.stats.grabbed;
+                        const double due = start + index * channel.period;
+                        Frame frame;
+                        bool dropped = false;
+                        if (nowMs() > due + channel.period) { ++channel.stats.late_dropped; dropped = true; }
+                        else if (!index) frame = *channel.latest;
+                        else if (nv12) frame.nv12 = std::move(*nv12);
+                        else if (auto writable = channel.acquire()) {
+                            if (!channel.capture.retrieve(*writable) || writable->size() != channel.size || writable->type() != CV_8UC3)
+                                throw std::runtime_error("decode failed or frame dimensions/type changed");
+                            frame.image = std::move(writable);
+                        } else { ++channel.stats.pool_dropped; dropped = true; }
+                        // The first frame was predecoded at startup. Include real reads even
+                        // when a late frame or a busy pool prevents publication.
+                        if (index) channel.stats.decode_ms.add(nowMs() - began);
+                        if (dropped) {
+                            channel.ready_through = index++;
+                            channel.changed.notify_one();
+                            continue;
+                        }
+                        ++channel.stats.decoded;
+                        waitUntil(due);
+                        if (abort_output) break;
+                        frame.sequence = index;
+                        frame.media_ms = index * channel.period;
+                        frame.due_ms = due;
+                        frame.published_ms = nowMs();
                         {
                             std::lock_guard<std::mutex> lock(channel.mutex);
                             channel.latest = frame;
+                            channel.ready_through = index;
                         }
-                        const bool last = std::isfinite(channel.expected_frames) && index + 1 >= channel.expected_frames;
-                        if (!options.detect_fps || index == 0 || last ||
-                            frame.media_ms - last_submit_ms + .001 >= 1000 / options.detect_fps) {
-                            last_submit_ms = frame.media_ms; submitted = index;
+                        channel.changed.notify_one();
+                        if (stop) break; // A duration cutoff still owes the confirmed image to the writer.
+                        const bool last = channel.expected_frames > 0 && index + 1 == channel.expected_frames;
+                        // 每路按媒体时间分桶。不能按上次提交时间重置周期，
+                        // 否则 30.107 FPS 的输入限到 30 时会误降到约 15 FPS。
+                        if (detect_rate.select(frame.media_ms) || last) {
+                            submitted = index;
                             scheduler.put(channel.id, std::move(frame));
                         } else ++channel.stats.rate_skipped;
-                        channel.changed.notify_all();
                         ++index;
                     }
                 } catch (const std::exception& e) {
@@ -285,11 +428,11 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                     std::ofstream jsonl(channel.directory / "results.jsonl");
                     jsonl.exceptions(std::ios::badbit | std::ios::failbit);
                     jsonl << channelMetadata(metadata, channel.info()).dump() << '\n'; jsonl.flush();
-                    auto& video = channel.recording;
                     int64_t tick = 0, last_drawn = -1;
                     int64_t last_correction = -1;
                     std::optional<Frame> displayed;
                     { std::lock_guard<std::mutex> lock(channel.mutex); displayed = std::move(channel.initial); channel.initial.reset(); }
+                    std::shared_ptr<DmaBuffer> display;
                     cv::Mat drawing, resized;
                     while (true) {
                         if (callbacks.before_write) callbacks.before_write(channel.id);
@@ -301,22 +444,26 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                         for (const auto& row : events) jsonl << row.dump() << '\n';
                         jsonl.flush();
                         const bool drained = channel.source_done && scheduler.finished(channel.id);
-                        const int64_t last_source = channel.last_source;
-                        if (drained && (stop || tick > last_source)) {
+                        const int64_t ready = channel.ready_through;
+                        if (drained && (abort_output || tick > ready)) {
                             // complete() follows event publication, so a final queue check is required.
                             std::lock_guard<std::mutex> lock(channel.mutex);
                             if (channel.events.empty()) break;
                             continue;
                         }
-                        if (stop || (channel.source_done && tick > last_source) || nowMs() < start + tick * channel.period) {
+                        // A slow EOF probe cannot prove another display slot exists. Wait for
+                        // publication or an explicit drop, never for detection/association.
+                        if (abort_output || tick > ready || nowMs() < start + tick * channel.period) {
                             std::unique_lock<std::mutex> lock(channel.mutex);
-                            channel.changed.wait_for(lock, std::chrono::milliseconds(2)); continue;
+                            if (channel.events.empty() && channel.ready_through == ready)
+                                channel.changed.wait_for(lock, std::chrono::milliseconds(2));
+                            continue;
                         }
                         // Repeat the previously drawn image for missed output ticks. Never attach a
                         // newer source image to an older tick. On the current tick take the latest image.
                         const int64_t current_tick = int64_t(std::floor((nowMs() - start) / channel.period));
                         if ((!options.record || channel.record_failed) && current_tick > tick) {
-                            const int64_t advance = channel.source_done ? std::min(current_tick, last_source) : current_tick;
+                            const int64_t advance = std::min(current_tick, ready);
                             if (advance > tick) { channel.stats.output_skipped += advance - tick; tick = advance; }
                         }
                         std::optional<Frame> frame;
@@ -357,8 +504,15 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                             for (const auto& p : predictions) channel.stats.detection_age_ms.add(p.detection_age_ms);
                         }
                         if (snapshot) channel.stats.age_ms.add(frame->media_ms - snapshot->timestamp_ms);
+                        std::optional<CpuAccess> pixels;
                         if (preview || (options.record && !channel.record_failed)) {
-                            frame->image->copyTo(drawing);
+                            if (frame->image) frame->image->copyTo(drawing);
+                            else {
+                                renderNv12(frame->nv12, display);
+                                pixels.emplace(display, DMA_BUF_SYNC_RW);
+                                drawing = cv::Mat(channel.size, CV_8UC3, display->data,
+                                                  size_t((channel.size.width + 15) & ~15) * 3);
+                            }
                             drawTracks(drawing, tracks, channel.id, config);
                         }
                         if (preview) {
@@ -373,18 +527,20 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                         }
                         if (options.record && !channel.record_failed) {
                             if (nowMs() - (start + tick * channel.period) > recording_lag_limit_ms) {
-                                channel.recordFailure("recording more than 250 ms behind playback"); if (video) video->finish();
+                                channel.recordFailure("recording more than 250 ms behind playback");
                             } else {
                                 try {
                                     const double before_record = nowMs();
-                                    video->write(drawing, tick); ++channel.stats.recorded;
+                                    channel.recording->write(drawing, tick); ++channel.stats.recorded;
                                     channel.stats.record_ms.add(nowMs() - before_record);
                                     if (nowMs() - (start + tick * channel.period) > recording_lag_limit_ms) {
-                                        channel.recordFailure("recording write exceeded 250 ms lag limit"); video->finish();
+                                        channel.recordFailure("recording write exceeded 250 ms lag limit");
                                     }
                                 } catch (const std::exception& e) { channel.recordFailure(e.what()); }
                             }
+                            if (channel.record_failed) channel.finishRecording();
                         }
+                        if (pixels) pixels->finish();
                         auto values = trackRows(config, channel.id, predictions);
                         const double emitted = nowMs(); channel.stats.output_ms.add(emitted - frame->due_ms);
                         const FrameOutput output{tick, tick * channel.period, emitted, tracking_time, duplicate,
@@ -395,28 +551,30 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                         jsonl << row.dump() << '\n'; jsonl.flush();
                         last_drawn = frame->sequence; ++channel.stats.output_frames; ++tick;
                     }
-                    if (video) {
-                        try { video->finish(); }
-                        catch (const std::exception& e) { channel.recordFailure(e.what()); }
-                    }
+                    channel.finishRecording();
                     jsonl << channel.stats.outputEnd(channel.id).dump() << '\n';
-                    jsonl.flush();
+                    jsonl.close();
                 } catch (const std::exception& e) {
                     std::lock_guard<std::mutex> lock(channel.mutex);
                     if (channel.output_error.empty()) channel.output_error = e.what();
                     channel.output_failed = true; channel.events.clear();
                 }
+                channel.finishRecording(); // Also seal the AVI if JSONL, tracking or preview failed.
                 channel.output_done = true;
             });
         }
-        if (preview) cv::namedWindow("RK3588 four video", cv::WINDOW_AUTOSIZE);
+        if (preview && !stop) window.open();
         double sampled = 0, shown = 0;
-        cv::Mat mosaic(720, 1280, CV_8UC3);
+        cv::Mat mosaic;
+        if (preview) mosaic.create(720, 1280, CV_8UC3);
         while (true) {
             const double time = nowMs();
-            if (!stop && ((signal_stop && *signal_stop) ||
-                    (options.duration_seconds && time - start >= options.duration_seconds * 1000))) {
-                stop_reason = signal_stop && *signal_stop ? "signal" : "duration"; requestStop();
+            if (signal_stop && *signal_stop && !abort_output) {
+                stop_reason = "signal"; requestStop();
+            } else if (!stop && options.duration_seconds && time - start >= options.duration_seconds * 1000) {
+                // Stop accepting work. Only the already confirmed slots in [0,T) may drain;
+                // a later signal or worker error still cancels that drain immediately.
+                stop_reason = "duration"; requestStop(true);
             }
             if (time - sampled >= 1000) {
                 auto sample = sampler.sample();
@@ -428,7 +586,7 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                 const auto row = resourceEvent(std::move(sample), time - start, std::move(channel_summaries));
                 resource_file << row.dump() << '\n'; resource_file.flush(); sampled = time;
             }
-            if (preview && time - shown >= 1000.0 / 30) {
+            if (preview && !stop && time - shown >= 1000.0 / 30) {
                 mosaic.setTo(cv::Scalar(0,0,0));
                 for (size_t i = 0; i < channels.size(); ++i) {
                     auto& channel = *channels[i];
@@ -442,9 +600,8 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
                         (channel.source_done ? " EOF" : "") + (channel.output_failed || channel.record_failed || !channel.source_error.empty() ? " ERROR" : "");
                     cv::putText(mosaic, label, {rect.x + 8, rect.y + 24}, cv::FONT_HERSHEY_SIMPLEX, .55, {0,255,255}, 1);
                 }
-                cv::imshow("RK3588 four video", mosaic);
-                const int key = cv::waitKey(1);
-                if (!stop && (key == 27 || key == 'q' || key == 'Q' || cv::getWindowProperty("RK3588 four video", cv::WND_PROP_VISIBLE) < 1)) {
+                window.show(mosaic);
+                if (window.closeRequested()) {
                     stop_reason = "preview_closed"; requestStop();
                 }
                 shown = time;
@@ -455,22 +612,28 @@ Json run(const AppConfig& config, const Options& options, const volatile sig_ato
             std::unique_lock<std::mutex> lock(wait_mutex);
             wake.wait_for(lock, std::chrono::milliseconds(5));
         }
+        resource_file.close();
     } catch (const std::exception& e) { fail(e.what()); }
     requestStop(); join();
-    if (preview) cv::destroyWindow("RK3588 four video");
     const double elapsed = nowMs() - start;
     RunSummary run_summary(config, options, stop_reason, fatal_error, elapsed, cpu_start);
     const auto dispatch_stats = scheduler.stats();
     for (size_t i = 0; i < channels.size(); ++i) {
         const auto& c = *channels[i];
-        const auto summary = c.summary(dispatch_stats[i], elapsed / 1000);
-        run_summary.addChannel(summary, c.stats.inferred, c.output_failed, c.record_failed);
-        std::ofstream file(c.directory / "summary.json"); file.exceptions(std::ios::badbit | std::ios::failbit);
-        file << summary.dump(2) << '\n';
+        auto summary = c.summary(dispatch_stats[i], elapsed / 1000);
+        bool output_failed = c.output_failed;
+        try { writeReport(c.directory / "summary.json", summary); }
+        catch (const std::exception& e) {
+            auto& message = summary.at("output_error").get_ref<std::string&>();
+            if (!message.empty()) message += "; ";
+            message += e.what();
+            output_failed = true;
+        }
+        run_summary.addChannel(summary, c.stats.inferred, output_failed, c.record_failed);
     }
     auto summary = run_summary.finish(!fatal_error.empty(), stop_reason == "eof", elapsed);
-    std::ofstream file(options.output_dir / "summary.json"); file.exceptions(std::ios::badbit | std::ios::failbit);
-    file << summary.dump(2) << '\n';
+    summary["decode_timing_policy"] = decode_timing_policy;
+    writeReport(options.output_dir / "summary.json", summary);
     return summary;
 }
 } // namespace yolo::multi

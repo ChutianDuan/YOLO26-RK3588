@@ -18,13 +18,14 @@ int runCli(int argc, char** argv, const Callbacks& callbacks) {
         Options options;
         std::map<std::string, std::string> args;
         const std::set<std::string> keys{"--config", "--model", "--output-dir", "--preview", "--record", "--duration-seconds",
-            "--detect-fps", "--track-max-age-ms"};
+            "--detect-fps", "--track-max-age-ms", "--decoder", "--decode-threads"};
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--help" || key == "-h") {
                 std::cout << "Usage: yolo_multi --input FILE [--input FILE ... (1..4)] --output-dir NEW_DIR\n"
                     "  [--config FILE] [--model FILE.rknn] [--preview auto|on|off]\n"
                     "  [--record on|off] [--duration-seconds N]\n"
+                    "  [--decoder opencv|mpp] [--decode-threads 1|2 (OpenCV only)]\n"
                     "  [--detect-fps N (0: unlimited)] [--track-max-age-ms 1..1000]\n"
                     "Defaults: INT8, three single-core workers, ByteTrack/Kalman prediction (500 ms), record on.\n";
                 return 0;
@@ -38,6 +39,13 @@ int runCli(int argc, char** argv, const Callbacks& callbacks) {
             throw std::runtime_error("1..4 --input files and --output-dir are required");
         options.output_dir = args.at("--output-dir");
         if (args.count("--preview")) options.preview = args.at("--preview");
+        if (args.count("--decoder")) options.decoder = args.at("--decoder");
+        if (args.count("--decode-threads")) {
+            const auto& value = args.at("--decode-threads");
+            if (value != "1" && value != "2") throw std::runtime_error("--decode-threads requires 1 or 2");
+            if (options.decoder != "opencv") throw std::runtime_error("--decode-threads is for OpenCV only");
+            options.decode_threads = value == "1" ? 1 : 2;
+        }
         if (args.count("--record")) {
             if (args.at("--record") != "on" && args.at("--record") != "off") throw std::runtime_error("--record requires on|off");
             options.record = args.at("--record") == "on";

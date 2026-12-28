@@ -14,44 +14,40 @@ V4L2 MJPEG → MPP 解码 NV12 DMA-BUF
 
 ## 构建与启动
 
-复用 `/opt/rockchip`、`/opt/rknn` SDK 及系统 OpenCV、FFmpeg 开发库；不使用 Conda C++ 库，不需要重新编译 FFmpeg。系统 FFmpeg 没有 `h264_rkmpp` 编码器；H.264 编码由本工程直接调用 MPP 完成。
+从仓库根目录执行。将 `CAM_A` 设为采集节点。复用 `/opt/rockchip`、`/opt/rknn` SDK 及系统 OpenCV、FFmpeg 开发库；不使用 Conda C++ 库，不需要重新编译 FFmpeg。系统 FFmpeg 没有 `h264_rkmpp` 编码器；H.264 编码由本工程直接调用 MPP 完成。
 
 ```bash
-cd /home/yolo/yolo_run
-cmake --preset rk3588-release
-cmake --build --preset rk3588-release --parallel 4
+bash scripts/dev.sh build
 ```
 
-MediaMTX 使用项目内官方 v1.21.2 ARM64 程序，独立于 CMake。当前已下载并核验；新设备可以手动执行：
+MediaMTX 使用项目内官方 v1.21.2 ARM64 程序，独立于 CMake。本机已有此程序，源码分发不包含它。需要该独立服务且允许联网时手动执行下列命令。
 
 ```bash
-/bin/sh deploy/install_mediamtx.sh
+/bin/sh yolo_run/deploy/install_mediamtx.sh
 ```
 
 脚本同时核验发布方 `checksums.sha256` 与固定 SHA-256：
 `180a235374a548d9133cdd5e20f5dbd8b01317be1c86e0d7e66df585dc42ed6f`。
 官方下载：[v1.21.2](https://github.com/bluenviron/mediamtx/releases/tag/v1.21.2)。不注册服务，不配置开机启动。
 
-以下三个进程分别在独立终端手动启动。JSONL 必须使用新文件名。
+示例配置只允许本机发布 `camera1`，允许可达的客户端直接读取。请仅在已获授权的隔离网络中使用。以下三个进程分别在独立终端手动启动。只使用 VisionTrack 工作台时无需启动这些服务。
 
 ```bash
-cd /home/yolo/yolo_run
 read -r -p '输入观看端可访问的板端 IP：' board_ip
 MTX_WEBRTCADDITIONALHOSTS="$board_ip" \
-  ../tools/mediamtx/v1.21.2/mediamtx deploy/mediamtx.yml
+  tools/mediamtx/v1.21.2/mediamtx yolo_run/deploy/mediamtx.yml
 ```
 
 ```bash
-cd /home/yolo/yolo_run
-/usr/bin/python3 deploy/publish_rtsp.py --input-port 12340 \
+/usr/bin/python3 yolo_run/deploy/publish_rtsp.py --input-port 12340 \
   --url rtsp://127.0.0.1:8554/camera1
 ```
 
 ```bash
-cd /home/yolo/yolo_run
-./build-rk3588/camera_live --preview off --decoder mpp \
+out=$(mktemp -d)
+env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live --device "$CAM_A" --preview off --decoder mpp \
   --stream on --stream-port 12340 --stream-bitrate 2000000 \
-  --output camera1-new.jsonl
+  --output "$out/stream.jsonl"
 ```
 
 `--stream` 默认 `off`；端口为 1～65535，码率为 64000～14000000 bps。解码只支持 MPP，`--decoder opencv` 会被拒绝。码率默认 2 Mbps，最大码率同时限制到 Baseline Level 3.1 的 14 Mbps。

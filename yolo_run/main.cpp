@@ -97,7 +97,11 @@ int main(int argc, char** argv) {
             timer.finish(stats);
         }
         writer.finish(stats);
-        std::cerr << "Completed " << stats.frames << " frames, " << stats.inference_count << " inferences; results: " << output << '\n';
+        if (stats.frameCountMismatch())
+            std::cerr << "Partial video, advertised " << stats.advertised_frames << " frames, decoded ";
+        else
+            std::cerr << "Completed ";
+        std::cerr << stats.frames << " frames, " << stats.inference_count << " inferences; results: " << output << '\n';
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << '\n';

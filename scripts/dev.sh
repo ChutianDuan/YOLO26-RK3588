@@ -14,11 +14,14 @@ Usage: bash scripts/dev.sh [--role system|vision] shell
        bash scripts/dev.sh doctor
        bash scripts/dev.sh build
        bash scripts/dev.sh test
+       bash scripts/dev.sh check
+       bash scripts/dev.sh {lab|web|models|quality|media} [arguments...]
 
 Default Python/shell role: vision (existing rk3588-infer environment).
 system uses /usr/bin/python3. doctor always checks both roles.
-build uses the native production preset. test requires the board-local test
-suite and runs the CPU-only regressions selected by the cpu CTest label.
+build uses the native production preset. check and test run the unified CPU suite.
+lab manages experiments. web serves VisionTrack on loopback. Use --help
+with each command for controls, model verification or media preparation.
 No command installs or upgrades packages.
 Exit the project shell with exit. --role is valid only for shell/python.
 EOF
@@ -61,20 +64,27 @@ case "$COMMAND" in
         cd -- "$ROOT"
         native /usr/bin/python3 -B "$ROOT/scripts/doctor.py"
         ;;
-    build|test)
+    build|test|check)
         [[ $# == 0 ]] || fail "$COMMAND takes no arguments"
-        if [[ $COMMAND == build ]]; then
-            cd -- "$ROOT/yolo_run"
-        else
-            [[ -f "$ROOT/test/CMakeLists.txt" ]] || fail 'test requires the board-local test suite, which is excluded from the public repository'
-            cd -- "$ROOT/test"
-        fi
+        cd -- "$ROOT/yolo_run"
         native /usr/bin/cmake --preset rk3588-release
         native /usr/bin/cmake --build --preset rk3588-release
-        if [[ $COMMAND == test ]]; then
-            native /usr/bin/ctest --preset rk3588-release \
-                -L cpu
+        if [[ $COMMAND != build ]]; then
+            cd -- "$ROOT"
+            native /usr/bin/python3 -B -m unittest discover -s test/python -t . -p "test_*.py" -v
+            native /usr/bin/ctest --test-dir yolo_run/build-rk3588 --output-on-failure --no-tests=error -L cpu
+            if [[ -x "$VISION_PREFIX/bin/python" ]]; then
+                /bin/bash "$ROOT/scripts/dev.sh" --role vision python -B -m unittest test.python.fit_survey_test -v
+            else
+                echo "SKIP optional survey fitting tests (vision Python absent)"
+            fi
         fi
+        ;;
+    lab|web|models|quality|media)
+        cd -- "$ROOT"
+        [[ $COMMAND != lab ]] || COMMAND=experiments
+        exec /usr/bin/env "${CLEAN[@]}" PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 \
+            /usr/bin/python3 -B -m "edgevision.$COMMAND" "$@"
         ;;
     python|shell)
         PYTHON=/usr/bin/python3

@@ -1,6 +1,8 @@
 #pragma once
+#include "camera/common/capture_error.h"
 #include "image/decoded_frame.h"
-#include "profiling/trace.h"
+#include "image/reusable_slot.h"
+#include "metrics/trace.h"
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -13,6 +15,9 @@
 #include <vector>
 
 namespace yolo::live {
+// 只核对固定 MPP 管线的 JPEG 头、尺寸和边界，不执行 CPU 解码。
+bool hasMjpegLayout(const unsigned char* data, size_t bytes);
+
 struct PacketStorage;
 struct EncodedFrame {
     // 帧持有压缩池槽的共享引用，解码完成前阻止生产者把该槽写成下一包。
@@ -30,7 +35,7 @@ public:
     std::shared_ptr<PacketStorage> acquire(uint64_t frame_id = 0);
 
 private:
-    std::vector<std::shared_ptr<PacketStorage>> slots_;
+    std::vector<ReusableSlot<PacketStorage>> slots_;
 };
 // 有界队列支持竞争消费。满队列时 FIFO 阻塞生产者，替换策略释放最旧等待项。
 // take() 把描述/租约移交给一个消费者；旧等待项被替换不影响已经取走的在途帧。
@@ -93,6 +98,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return dropped_;
     }
+    size_t size() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return size_;
+    }
     uint64_t cancelled() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return cancelled_;
@@ -134,6 +143,8 @@ class FrameSource {
 public:
     virtual ~FrameSource() = default;
     virtual std::optional<EncodedFrame> next(const std::atomic<bool>& stop) = 0;
+    // 采集线程退出后显式停流，允许上层在写摘要前获知清理错误。回放无需停流。
+    virtual void stop() {}
     virtual nlohmann::json info() const = 0;
     virtual nlohmann::json counters() const = 0; // 采集生产者 join 后再读取，避免与计数写入竞争。
 };
@@ -149,6 +160,7 @@ class MjpegDecoder {
 public:
     explicit MjpegDecoder(int timeout_ms = 1000, size_t pool_size = 8);
     ~MjpegDecoder();
+    bool surfaceAvailable() const;
     std::optional<DecodedFrame> decode(const EncodedFrame& packet);
     MjpegDecoder(const MjpegDecoder&) = delete;
     MjpegDecoder& operator=(const MjpegDecoder&) = delete;

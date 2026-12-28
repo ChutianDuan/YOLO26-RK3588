@@ -4,6 +4,7 @@ Shared by the training environment and the isolated RKNN environment.
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import tempfile
 
@@ -18,7 +19,9 @@ def image_input(path: Path, size: tuple[int, int]) -> tuple[np.ndarray, dict]:
     h, w = image.shape[:2]
     height, width = size
     ratio = min(width / w, height / h)
-    rw, rh = max(1, round(w * ratio)), max(1, round(h * ratio))
+    # Match C++ resizeGeometry: half-pixel ties use std::round on positive sizes.
+    rw = min(width, max(1, math.floor(w * ratio + .5)))
+    rh = min(height, max(1, math.floor(h * ratio + .5)))
     resized = cv2.resize(image, (rw, rh), interpolation=cv2.INTER_LINEAR)
     left, top = (width - rw) // 2, (height - rh) // 2
     padded = cv2.copyMakeBorder(resized, top, height-rh-top, left, width-rw-left,

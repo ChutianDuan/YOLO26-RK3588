@@ -1,0 +1,89 @@
+{
+  "model": "yolo26s_800x608_fp16",
+  "run_id": "20261228-073435-video-ee3142c9b5",
+  "frames": 1210,
+  "candidate_counts": [
+    27493,
+    27493
+  ],
+  "changed_detection_arrays": 0,
+  "first_difference": null,
+  "predictions_sha256": [
+    "842d8238902dcfab72b5c0cd4e501c0ccde6d133c42853c98697cd8a4477074a",
+    "e4f269a98c685337ebd8a52ef680af26b4dbd0d44ace29394a1a6ffefd0a89b6"
+  ],
+  "truth_sha256": "e9b395ba5576938ca814990dfc8657c21e0313d8de38f02c9e91d2bf61f1cb0f",
+  "source_sha256": "adea3374f6098607418006a6970b5e2bbb9dd84aecd94eaad7ffe6bb8a746912",
+  "model_sha256": "f04b1c2818d1d6bc7f8f129780ce021dedf66e891c3ddb6cbb0273e3b9244187",
+  "binary_sha256": "5a6abc6f0e75b7363e54f5600df865791bcea64047748522313f9498413a641f",
+  "labeled_frames": 202,
+  "candidate_floor": null,
+  "confidence": 0.25,
+  "iou": 0.5,
+  "previous_run_id": "20261228-041510-video-7c940f8e48",
+  "parameters": {
+    "video_flow": true,
+    "model": "yolo26s_800x608_fp16",
+    "annotated": false,
+    "use_letterbox": true,
+    "conf_threshold": 0.25,
+    "detect_fps": 0,
+    "video_tracking": true,
+    "video_model_async": false,
+    "stride_mode": "dynamic",
+    "lk_scale": 1.0
+  },
+  "previous_binary_sha256": "1e9893fe2ce1ca1ee45cb0a2736d17531a8939f5c771a5263157eac107c4ccc0",
+  "changed_track_arrays": 673,
+  "first_track_difference": 524,
+  "operating_point": [
+    {
+      "ground_truth": 4400,
+      "predictions": 3016,
+      "true_positives": 2314,
+      "false_positives": 702,
+      "false_negatives": 2086,
+      "precision": 0.7672413793103449,
+      "recall": 0.5259090909090909,
+      "f1": 0.6240560949298813
+    },
+    {
+      "ground_truth": 4400,
+      "predictions": 3016,
+      "true_positives": 2316,
+      "false_positives": 700,
+      "false_negatives": 2084,
+      "precision": 0.7679045092838196,
+      "recall": 0.5263636363636364,
+      "f1": 0.6245954692556634
+    }
+  ],
+  "idf1": [
+    0.4045307443365696,
+    0.4002157497303128
+  ],
+  "mota": [
+    0.28727272727272724,
+    0.2859090909090909
+  ],
+  "id_switches": [
+    348,
+    358
+  ],
+  "fragments": [
+    235,
+    235
+  ],
+  "longest_miss_labels": [
+    38,
+    38
+  ],
+  "mean_matched_iou": [
+    0.7541490479685187,
+    0.7539350530280486
+  ],
+  "mean_jitter_px": [
+    5.567726253497117,
+    5.558975073109119
+  ]
+}

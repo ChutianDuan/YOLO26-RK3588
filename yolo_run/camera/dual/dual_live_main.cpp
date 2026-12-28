@@ -1,5 +1,6 @@
 #include "camera/dual/dual_live.h"
 
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -58,10 +59,16 @@ int main(int argc, char** argv) {
             if (key == "--help" || key == "-h") {
                 std::cout << "Usage: camera_multi_live (--device PATH --device PATH | --replay FILE --replay FILE)\n"
                     "  --output-dir NEW_DIR [--schedule shared|dedicated] [--reid on|off] [--preview on|off]\n"
-                    "  [--osnet-model FP16_MODEL] [--warmup-seconds N] [--benchmark-seconds N]\n"
+                    "  [--config COCO640_CONFIG] [--model COCO640_SPLIT_MODEL] [--osnet-model MODEL]\n"
+                    "  [--warmup-seconds N] [--benchmark-seconds N]\n"
+                    "  [--osnet-interval-ms 20..500] Minimum time between OSNet dispatches across both cameras"
+                    " (default: " << options.osnet_interval_ms << " ms). Does not change association batches.\n"
+                    "  [--osnet-queue-depth 1..8] Maximum queued RGB crops per camera"
+                    " (default: " << options.osnet_queue_depth << ").\n"
+                    "  [--web-fps 0..30] Publish paired JPEGs to NEW_DIR/frames (0 disables, default).\n"
                     "  [--sync-tolerance-ms MS] Maximum absolute timestamp gap for a frame pair (default: "
                     << options.sync_tolerance_ms << " ms).\n"
-                    "Uses YOLO26s COCO640 INT8 and OSNet x0.25 FP16. Default: shared, ReID on, preview off.\n";
+                    "Defaults: YOLO26s COCO640 INT8, OSNet x0.25 FP16, shared, ReID on, preview off.\n";
                 return 0;
             }
             if (++i == argc || std::string_view(argv[i]).rfind("--", 0) == 0)
@@ -69,8 +76,9 @@ int main(int argc, char** argv) {
             if (key == "--device") devices.emplace_back(argv[i]);
             else if (key == "--replay") replays.emplace_back(argv[i]);
             else if (key == "--output-dir" || key == "--schedule" || key == "--reid" || key == "--preview" ||
-                     key == "--osnet-model" || key == "--warmup-seconds" || key == "--benchmark-seconds" ||
-                     key == "--sync-tolerance-ms") {
+                     key == "--osnet-model" || key == "--osnet-interval-ms" || key == "--osnet-queue-depth" ||
+                     key == "--warmup-seconds" || key == "--benchmark-seconds" ||
+                     key == "--sync-tolerance-ms" || key == "--web-fps" || key == "--config" || key == "--model") {
                 if (!args.emplace(key, argv[i]).second) throw std::runtime_error("duplicate option " + key);
             } else throw std::runtime_error("unknown option " + key);
         }
@@ -88,7 +96,7 @@ int main(int argc, char** argv) {
             return it == args.end() ? fallback : it->second;
         };
         options.output_dir = get("--output-dir", "");
-        if (options.output_dir.empty() || fs::exists(options.output_dir))
+        if (options.output_dir.empty() || fs::exists(fs::symlink_status(options.output_dir)))
             throw std::runtime_error("--output-dir must name a new directory");
         const auto schedule = get("--schedule", "shared");
         if (schedule != "shared" && schedule != "dedicated") throw std::runtime_error("expected shared or dedicated schedule");
@@ -96,8 +104,31 @@ int main(int argc, char** argv) {
         options.reid = toggle(get("--reid", "on"));
         options.preview = toggle(get("--preview", "off"));
         options.osnet_model = get("--osnet-model", options.osnet_model.lexically_normal().string());
+        if (const auto it = args.find("--osnet-interval-ms"); it != args.end()) {
+            const auto& text = it->second;
+            const auto end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data(), end, options.osnet_interval_ms);
+            if (parsed.ec != std::errc() || parsed.ptr != end)
+                throw std::invalid_argument("--osnet-interval-ms must be an integer between 20 and 500");
+            yolo::live::checkedOsnetIntervalMs(options.osnet_interval_ms);
+        }
+        if (const auto it = args.find("--osnet-queue-depth"); it != args.end()) {
+            const auto& text = it->second;
+            const auto end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data(), end, options.osnet_queue_depth);
+            if (parsed.ec != std::errc() || parsed.ptr != end)
+                throw std::invalid_argument("--osnet-queue-depth must be an integer between 1 and 8");
+            yolo::live::checkedOsnetQueueDepth(options.osnet_queue_depth);
+        }
         if (options.reid && !fs::is_regular_file(options.osnet_model))
-            throw std::runtime_error("OSNet FP16 model unavailable: " + options.osnet_model.string());
+            throw std::runtime_error("OSNet model unavailable: " + options.osnet_model.string());
+        if (const auto it = args.find("--web-fps"); it != args.end()) {
+            const auto& text = it->second;
+            const auto end = text.data() + text.size();
+            const auto parsed = std::from_chars(text.data(), end, options.web_fps);
+            if (parsed.ec != std::errc() || parsed.ptr != end || options.web_fps > 30)
+                throw std::runtime_error("--web-fps must be an integer between 0 and 30");
+        }
         options.warmup_seconds = seconds(get("--warmup-seconds", "0"));
         options.benchmark_seconds = seconds(get("--benchmark-seconds", "0"));
         if (const auto it = args.find("--sync-tolerance-ms"); it != args.end()) {
@@ -107,8 +138,20 @@ int main(int argc, char** argv) {
                 options.sync_tolerance_ms < 0)
                 throw std::runtime_error("--sync-tolerance-ms must be finite and nonnegative");
         }
-        auto config = yolo::loadAppConfig((source / "config/camera_coco640.yaml").string());
-        config.model_path = (source / "../yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn").lexically_normal().string();
+        const auto config_path = get("--config", (source / "config/camera_coco640.yaml").string());
+        if (!fs::is_regular_file(config_path))
+            throw std::runtime_error("COCO config unavailable: " + config_path);
+        auto config = yolo::loadAppConfig(config_path);
+        // ReID consumes class zero as a person. Changing the config location
+        // must not silently switch the detector or its coordinate convention.
+        if (config.output_interface != "split" || config.input_width != 640 || config.input_height != 640 ||
+            config.num_classes != 80 || config.class_names.front() != "person" || !config.use_letterbox)
+            throw std::runtime_error("dual camera requires a letterboxed COCO640 split configuration");
+        const auto default_model = source / "../yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn";
+        config.model_path = fs::absolute(get("--model", default_model.string())).lexically_normal().string();
+        yolo::validateConfig(config);
+        if (!fs::is_regular_file(config.model_path))
+            throw std::runtime_error("YOLO model unavailable: " + config.model_path);
         cv::setNumThreads(1);
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);

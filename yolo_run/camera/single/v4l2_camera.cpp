@@ -1,4 +1,5 @@
 #include "camera/single/v4l2_camera.h"
+#include "camera/common/v4l2_sequence.h"
 #include "image/dma_buffer.h"
 #include <algorithm>
 #include <array>
@@ -24,6 +25,9 @@ int call(int fd, unsigned long request, void* arg) {
 }
 [[noreturn]] void fail(const std::string& operation) {
     throw std::runtime_error(operation + ": " + std::strerror(errno));
+}
+[[noreturn]] void captureFailure(const char* operation, int code) {
+    throw live::CaptureIoError(std::string(operation) + ": " + std::strerror(code));
 }
 void checked(int fd, unsigned long request, void* arg, const char* operation) {
     if (call(fd, request, arg) < 0) fail(operation);
@@ -110,23 +114,30 @@ public:
         b.m.fd = slots[i].dma->fd; b.length = slots[i].size;
         return b;
     }
-    void shutdown() noexcept {
-        // STREAMOFF 确认采集不再写槽；现存 Lease 仍保留 State 和底层内存。
+    int shutdown() noexcept {
         stopped = true;
-        if (streaming) {
-            auto type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-            if (call(fd, VIDIOC_STREAMOFF, &type) < 0) {
-                std::cerr << "fatal: camera STREAMOFF failed; terminating before frame memory release\n";
-                std::terminate();
-            }
-            streaming = false;
+        if (!streaming) return 0;
+        streaming = false;
+        auto type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (call(fd, VIDIOC_STREAMOFF, &type) == 0) return 0;
+        const int code = errno;
+        // 拔出后 STREAMOFF 可能失败。先关闭唯一的采集 FD 结束 I/O，此时
+        // State 仍保有所有 DMA-BUF，已经出队的帧还可由 Lease 继续持有。
+        if (close(std::exchange(fd, -1)) < 0) {
+            std::cerr << "fatal: YUYV close failed after STREAMOFF failure\n";
+            std::terminate();
         }
+        std::cerr << "YUYV STREAMOFF failed, closed capture device: " << std::strerror(code) << '\n';
+        return code;
+    }
+    void checkQueue() const {
+        if (queue_error) captureFailure("VIDIOC_QBUF release", queue_error);
     }
     void release(unsigned index) noexcept {
         slots[index].leased = false;
-        if (stopped) return;
+        if (stopped || queue_error) return;
         auto b = buffer(index);
-        // 析构不能抛异常；记录 QBUF 错误，在下一次 next 的正常控制流中报告。
+        // 析构不能抛异常。保留首次失败，在 next() 或显式 stop() 中报告。
         if (call(fd, VIDIOC_QBUF, &b) < 0) queue_error = errno;
     }
     std::optional<CameraFrame> next(const volatile sig_atomic_t* stop) {
@@ -134,22 +145,23 @@ public:
         unsigned bad = 0;
         while (!stop || !*stop) {
             if (stopped) throw std::runtime_error("camera already stopped");
-            if (queue_error) { errno = queue_error; fail("VIDIOC_QBUF release"); }
+            checkQueue();
             // 当前同步采集 API 要求上一帧先归还；共享租约不意味着支持多线程任意取帧。
             for (const auto& slot : slots) if (slot.leased) throw std::runtime_error("previous capture frame still leased");
             pollfd event{fd, POLLIN, 0};
             const int rc = poll(&event, 1, 1000);
-            if (rc < 0) { if (errno == EINTR) continue; fail("poll camera"); }
-            if (rc == 0) { if (++timeouts == 3) throw std::runtime_error("camera timed out three times (1 second each)"); continue; }
-            if (event.revents & (POLLERR | POLLHUP | POLLNVAL)) throw std::runtime_error("camera disconnected or poll error");
+            if (rc < 0) { if (errno == EINTR) continue; captureFailure("poll camera", errno); }
+            if (rc == 0) { if (++timeouts == 3) throw live::CaptureIoError("camera timed out three times (1 second each)"); continue; }
+            if (event.revents & (POLLERR | POLLHUP | POLLNVAL)) throw live::CaptureIoError("camera disconnected or poll error");
             timeouts = 0;
             // 单次最多取出池容量内的已完成帧，归还旧帧只保留最新者，控制采集积压延迟。
             std::optional<CameraFrame> newest;
             for (unsigned drained = 0; drained < format.buffers; ++drained) {
+                checkQueue();
                 v4l2_buffer b{}; b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE; b.memory = memory;
                 if (call(fd, VIDIOC_DQBUF, &b) < 0) {
                     if (errno == EAGAIN) break;
-                    fail("VIDIOC_DQBUF");
+                    captureFailure("VIDIOC_DQBUF", errno);
                 }
                 if (b.index >= format.buffers) throw std::runtime_error("camera returned invalid buffer index");
                 auto& slot = slots[b.index];
@@ -158,25 +170,41 @@ public:
                 // 只复制 CameraFrame/YuyvFrameView 元数据会共享这份租约，不复制像素。
                 auto lease = std::make_shared<Lease>(shared_from_this(), b.index);
                 const bool monotonic = (b.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
-                const double ts = monotonic ? b.timestamp.tv_sec * 1000.0 + b.timestamp.tv_usec / 1000.0 :
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-                if (!counts.dequeued) { counts.first_sequence = b.sequence; counts.first_timestamp_ms = ts; }
-                else {
-                    const uint32_t delta = b.sequence - counts.last_sequence;
-                    if (delta > 1 && delta < 0x80000000U) counts.sequence_gaps += delta - 1;
-                }
-                ++counts.dequeued; counts.last_sequence = b.sequence; counts.last_timestamp_ms = ts;
-                if (b.flags & V4L2_BUF_FLAG_ERROR || b.bytesused < format.size_image || b.bytesused > slot.size) {
-                    ++counts.corrupt_dropped;
-                    if (++bad >= 12) throw std::runtime_error("too many incomplete/corrupt camera frames");
+                const double arrival = std::chrono::duration<double, std::milli>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                const double ts = monotonic ? b.timestamp.tv_sec * 1000.0 + b.timestamp.tv_usec / 1000.0 : arrival;
+                ++counts.dequeued;
+                const auto delta = sequence.advance(b.sequence);
+                if (!delta) {
+                    ++counts.sequence_dropped;
+                    if (++bad >= 12) throw live::CaptureIoError("too many invalid YUYV frames: sequence");
                     continue;
                 }
+                counts.sequence_gaps += delta - 1;
+                if (ts < 0 || ts > arrival || (counts.last_sequence >= 0 && ts <= counts.last_timestamp_ms)) {
+                    ++counts.timestamp_dropped;
+                    if (++bad >= 12) throw live::CaptureIoError("too many invalid YUYV frames: timestamp");
+                    continue;
+                }
+                if (counts.first_sequence < 0) {
+                    counts.first_sequence = sequence.value();
+                    counts.first_timestamp_ms = ts;
+                }
+                counts.last_sequence = sequence.value();
+                counts.last_timestamp_ms = ts;
+                if (b.flags & V4L2_BUF_FLAG_ERROR || b.bytesused < format.size_image || b.bytesused > slot.size) {
+                    ++counts.corrupt_dropped;
+                    if (++bad >= 12) throw live::CaptureIoError("too many incomplete/corrupt camera frames");
+                    continue;
+                }
+                bad = 0;
                 // reset 触发旧帧租约归还，而非直接写入或释放旧 allocation。
                 if (newest) { newest.reset(); ++counts.stale_dropped; }
                 const auto* data = static_cast<const unsigned char*>(slot.dma->data);
                 newest = CameraFrame{{lease, slot.dma, data, slot.size, format.width, format.height,
-                                       format.bytes_per_line}, b.sequence, ts, monotonic};
+                                       format.bytes_per_line}, sequence.value(), ts, monotonic};
             }
+            checkQueue();
             if (newest) return newest;
         }
         return std::nullopt;
@@ -186,6 +214,7 @@ public:
     static constexpr v4l2_memory memory = V4L2_MEMORY_DMABUF;
     CameraFormat format;
     CameraCounters counts;
+    live::V4l2Sequence sequence;
     std::array<Slot, 4> slots;
 };
 V4l2Camera::V4l2Camera(const std::string& device) : state_(std::make_shared<State>()) { state_->initialize(device); }
@@ -193,5 +222,10 @@ V4l2Camera::~V4l2Camera() { state_->shutdown(); }
 std::optional<CameraFrame> V4l2Camera::next(const volatile sig_atomic_t* stop) { return state_->next(stop); }
 CameraFormat V4l2Camera::format() const { return state_->format; }
 CameraCounters V4l2Camera::counters() const { return state_->counts; }
-void V4l2Camera::stop() { state_->shutdown(); }
+void V4l2Camera::stop() {
+    if (state_->stopped) return;
+    const int code = state_->shutdown();
+    state_->checkQueue();
+    if (code) captureFailure("VIDIOC_STREAMOFF", code);
+}
 } // namespace yolo

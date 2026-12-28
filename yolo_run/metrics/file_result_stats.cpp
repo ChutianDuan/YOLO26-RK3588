@@ -11,7 +11,9 @@ Json detectionJson(const Detection& d, const AppConfig& c) {
             {"score", d.score}, {"bbox", {d.x1, d.y1, d.x2, d.y2}}};
 }
 Json timingJson(const TimingAggregate& a) {
-    return {{"count", a.count}, {"total_ms", a.total_ms}, {"mean_ms", a.mean()}, {"max_ms", a.max_ms}};
+    auto data = a.timing();
+    data["total_ms"] = a.total_ms;
+    return data;
 }
 }
 
@@ -30,11 +32,21 @@ Json fileFrameEvent(const AppConfig& config, const FrameResult& r) {
 }
 
 Json fileSummary(const AppConfig& config, const RunStats& s, bool video) {
+    const bool mismatch = video && s.frameCountMismatch();
     Json summary = {{"type", "summary"}, {"model_path", config.model_path}, {"preprocess", config.preprocess},
+        {"status", mismatch ? "partial" : "completed"},
+        {"stop_reason", !video ? "image" : mismatch ? "frame_count_mismatch" : "eof"},
+        {"advertised_frames", video && s.advertised_frames ? Json(s.advertised_frames) : Json(nullptr)},
+        {"output_interface", config.output_interface}, {"labels", config.class_names},
+        {"conf_threshold", config.conf_threshold}, {"class_conf_thresholds", config.class_conf_thresholds},
+        {"input_width", config.input_width}, {"input_height", config.input_height},
+        {"num_classes", config.num_classes}, {"use_letterbox", config.use_letterbox},
         {"lk_preprocess", config.lk_preprocess}, {"lk_scale", config.lk_scale},
         {"lk_width", s.flow_width}, {"lk_height", s.flow_height},
         {"frame_count", s.frames}, {"inference_count", s.inference_count}, {"source_fps", s.source_fps},
-        {"video_model_async", video && config.video_model_async && s.max_stride > 1},
+        {"video_tracking", video && config.video_tracking},
+        {"video_flow", video && config.video_tracking && config.video_flow},
+        {"video_model_async", video && config.video_tracking && config.video_flow && config.video_model_async && s.max_stride > 1},
         {"stride_mode", config.video_stride_mode}, {"min_stride", s.min_stride}, {"max_stride", s.max_stride}, {"final_stride", s.final_stride},
         {"async_submissions", s.async_submissions}, {"async_corrections", s.async_corrections},
         {"discarded_results", s.discarded_results}, {"skipped_detections", s.skipped_detections}, {"forced_detections", s.forced_detections},
@@ -44,6 +56,7 @@ Json fileSummary(const AppConfig& config, const RunStats& s, bool video) {
         {"timing", {{"decode", timingJson(s.decode)}, {"preprocess", timingJson(s.preprocess)},
                     {"infer", timingJson(s.infer)}, {"postprocess", timingJson(s.postprocess)},
                     {"flow", timingJson(s.flow)}, {"tracker", timingJson(s.tracker)}, {"queue_wait", timingJson(s.queue_wait)}}}};
+    if (video && s.detector.count) summary["timing"]["detector"] = timingJson(s.detector);
     summary["flow_detail"] = {{"prepare", timingJson(s.flow_prepare)},
         {"frame_diff", timingJson(s.flow_object[0])}, {"features", timingJson(s.flow_object[1])},
         {"pyramid", timingJson(s.flow_object[2])}, {"forward", timingJson(s.flow_object[3])},

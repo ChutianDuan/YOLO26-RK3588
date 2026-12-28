@@ -33,8 +33,18 @@ ResourceSampler::ResourceSampler() {
     gauges_["DDR SCMI Hz"] = "/sys/kernel/debug/clk/scmi_clk_ddr/clk_rate";
 }
 Json ResourceSampler::sample() {
-    Json row = {{"begin_ns", timestamp()}};
+    const auto wall_ns = timestamp();
+    Json row = {{"begin_ns", wall_ns}};
     Json values = Json::object();
+    // 进程时钟包括在采样之间退出的线程。100% 对应占满一个逻辑核。
+    timespec cpu{};
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu) == 0) {
+        const auto process_ns = uint64_t(cpu.tv_sec) * 1000000000 + cpu.tv_nsec;
+        if (last_wall_ns_ && wall_ns > last_wall_ns_ && process_ns >= last_process_ns_)
+            values["process CPU %"] = 100.0 * (process_ns - last_process_ns_) / (wall_ns - last_wall_ns_);
+        last_wall_ns_ = wall_ns;
+        last_process_ns_ = process_ns;
+    }
     for (const auto &[name, path] : gauges_) {
         int64_t v;
         if (std::ifstream(path) >> v)

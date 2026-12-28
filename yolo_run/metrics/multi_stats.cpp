@@ -15,6 +15,8 @@ Json ChannelStats::summary(const ChannelInfo& channel, const QueueStats& queue,
                            const ChannelStatus& status, double seconds) const {
     return {{"channel_id", channel.id}, {"input", channel.path.string()}, {"width", channel.width}, {"height", channel.height},
         {"source_fps", channel.fps}, {"advertised_frames", channel.expected_frames}, {"grabbed", grabbed.load()},
+        {"rotation_pool", channel.rotation_slots},
+        {"frame_count_mismatch", frame_count_mismatch.load()},
         {"decoded", decoded.load()}, {"decode_late_dropped", late_dropped.load()}, {"pool_dropped", pool_dropped.load()},
         {"inference_count", inferred.load()}, {"accepted_results", accepted.load()},
         {"stale_results", stale_results.load()}, {"output_frames", output_frames.load()},
@@ -49,11 +51,16 @@ Json runMetadata(const AppConfig& config, const Options& options, size_t channel
                  size_t upload_capacity) {
     return {{"type", "multi_video"}, {"schema_version", 1}, {"channels", channels}, {"workers", 3},
         {"core_masks", masks}, {"model", config.model_path}, {"input_width", config.input_width}, {"input_height", config.input_height},
-        {"preprocess", "rga"}, {"decode", "opencv_ffmpeg_cpu"}, {"decoder_threads_per_channel", 1},
+        {"output_interface", config.output_interface}, {"num_classes", config.num_classes}, {"labels", config.class_names},
+        {"conf_threshold", config.conf_threshold}, {"class_conf_thresholds", config.class_conf_thresholds},
+        {"preprocess", "rga"}, {"decode", options.decoder == "mpp" ? "mpp_h264_nv12" : "opencv_ffmpeg_cpu"},
+        {"decoder_threads_per_channel", options.decoder == "mpp" ? Json(nullptr) : Json(options.decode_threads)},
         {"record_requested", options.record}, {"preview", preview}, {"epoch_monotonic_ms", start},
         {"recorder", "opencv_jpeg85_system_avformat_avi"},
         {"tracking", "bytetrack_native_kalman"}, {"detect_fps_limit", options.detect_fps},
-        {"frame_pool_per_channel", pool_size}, {"pending_per_channel", 1}, {"inflight_per_channel", 1},
+        {"detect_rate_policy", options.detect_fps ? "media_time_bins_1us_eof_v1" : "unlimited"},
+        {"frame_pool_per_channel", pool_size}, {"frame_pool_format", options.decoder == "mpp" ? "nv12" : "bgr"},
+        {"pending_per_channel", 1}, {"inflight_per_channel", 1},
         {"event_capacity_per_channel", event_capacity}, {"snapshot_capacity_per_channel", history_capacity},
         {"prediction_horizon_ms", options.track_max_age_ms}, {"recording_lag_limit_ms", recording_lag_limit_ms},
         {"bgr_upload_reserved_bytes_per_worker", upload_capacity}, {"timing_policy", "source_index/source_fps; shared steady clock epoch"}};
@@ -61,7 +68,7 @@ Json runMetadata(const AppConfig& config, const Options& options, size_t channel
 
 Json channelMetadata(Json metadata, const ChannelInfo& channel) {
     metadata.update({{"channel_id", channel.id}, {"input", channel.path.string()}, {"source_fps", channel.fps},
-                     {"width", channel.width}, {"height", channel.height}});
+                     {"width", channel.width}, {"height", channel.height}, {"rotation_pool", channel.rotation_slots}});
     return metadata;
 }
 
@@ -121,6 +128,7 @@ RunSummary::RunSummary(const AppConfig& config, const Options& options, const st
                        const std::string& fatal_error, double elapsed, double cpu_start)
     : value_{{"schema_version", 1}, {"status", "completed"}, {"stop_reason", stop_reason},
         {"tracking", "bytetrack_native_kalman"}, {"detect_fps_limit", options.detect_fps},
+        {"detect_rate_policy", options.detect_fps ? "media_time_bins_1us_eof_v1" : "unlimited"},
         {"track_max_age_ms", options.track_max_age_ms},
         {"fatal_error", fatal_error}, {"elapsed_ms", elapsed}, {"model", config.model_path},
         {"cpu_percent", elapsed > 0 ? (cpuSeconds() - cpu_start) * 100000 / elapsed : 0}, {"channels", Json::array()}} {}
@@ -128,13 +136,17 @@ RunSummary::RunSummary(const AppConfig& config, const Options& options, const st
 void RunSummary::addChannel(const Json& channel, uint64_t inferred, bool output_failed, bool record_failed) {
     if (!channel["source_error"].get<std::string>().empty() || output_failed || record_failed)
         value_["status"] = "failed";
+    else if (channel.value("frame_count_mismatch", false) && value_["status"] != "failed")
+        value_["status"] = "partial";
     inferred_ += inferred;
     value_["channels"].push_back(channel);
 }
 
 Json RunSummary::finish(bool fatal, bool eof, double elapsed) {
     if (fatal) value_["status"] = "failed";
-    else if (value_["status"] != "failed" && !eof) value_["status"] = "stopped";
+    else if (value_["status"] == "partial") {
+        if (eof) value_["stop_reason"] = "frame_count_mismatch";
+    } else if (value_["status"] != "failed" && !eof) value_["status"] = "stopped";
     value_["inference_count"] = inferred_;
     value_["inference_fps"] = elapsed > 0 ? inferred_ * 1000 / elapsed : 0;
     for (auto& row : value_["channels"])

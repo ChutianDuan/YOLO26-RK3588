@@ -29,6 +29,7 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
         "CMAKE_CXX_COMPILER": "/usr/bin/g++",
         "CMAKE_MAKE_PROGRAM": "/usr/bin/ninja",
         "CMAKE_TOOLCHAIN_FILE": ""

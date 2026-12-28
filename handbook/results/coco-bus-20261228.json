@@ -1,0 +1,472 @@
+{
+  "schema_version": 1,
+  "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+  "driver": "0.9.8",
+  "device": "RK3588",
+  "input": "/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg",
+  "input_sha256": "fb4914d123d97c440cd127ef0e98d4bdc68cd88e2683657528928b4a34014e16",
+  "runs": [
+    {
+      "id": "yolo26s_coco_e2e_fp16",
+      "sha256": "212d3e2f322e5d6f8ba3a386644882849056bdd5f18f8f3a3989796d1ccd5e6b",
+      "config": "configs/models/coco_e2e.yaml",
+      "input_width": 640,
+      "input_height": 640,
+      "preprocess": "rga",
+      "conf_threshold": 0.25,
+      "frame": {
+        "corrected_from_frame_index": -1,
+        "detections": [
+          {
+            "bbox": [
+              84.625,
+              136.0,
+              555.5,
+              440.25
+            ],
+            "class_id": 5,
+            "class_name": "bus",
+            "score": 0.958984375
+          },
+          {
+            "bbox": [
+              476.0,
+              232.75,
+              561.0,
+              522.0
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9453125
+          },
+          {
+            "bbox": [
+              109.875,
+              236.375,
+              225.875,
+              535.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.93896484375
+          },
+          {
+            "bbox": [
+              211.625,
+              241.125,
+              284.0,
+              510.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9072265625
+          },
+          {
+            "bbox": [
+              79.5625,
+              326.5,
+              126.125,
+              518.0
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.828125
+          }
+        ],
+        "frame_index": 0,
+        "height": 640,
+        "is_detection_frame": true,
+        "timestamp_ms": 0.0,
+        "tracks": [],
+        "tracks_source": "detected",
+        "type": "frame",
+        "width": 640
+      }
+    },
+    {
+      "id": "yolo26s_coco_e2e_fp16_int8",
+      "sha256": "720457f6428048c6f614300ab3d86ff31323175c456c39680bd99e818a6bb954",
+      "config": "configs/models/coco_e2e.yaml",
+      "input_width": 640,
+      "input_height": 640,
+      "preprocess": "rga",
+      "conf_threshold": 0.25,
+      "frame": {
+        "corrected_from_frame_index": -1,
+        "detections": [
+          {
+            "bbox": [
+              109.4375,
+              239.0,
+              225.0,
+              533.0
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.95556640625
+          },
+          {
+            "bbox": [
+              475.0,
+              233.25,
+              562.0,
+              520.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.95361328125
+          },
+          {
+            "bbox": [
+              211.25,
+              241.75,
+              284.0,
+              508.75
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.939453125
+          },
+          {
+            "bbox": [
+              88.875,
+              137.25,
+              557.0,
+              439.75
+            ],
+            "class_id": 5,
+            "class_name": "bus",
+            "score": 0.92333984375
+          },
+          {
+            "bbox": [
+              79.875,
+              328.5,
+              126.125,
+              517.0
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.67724609375
+          }
+        ],
+        "frame_index": 0,
+        "height": 640,
+        "is_detection_frame": true,
+        "timestamp_ms": 0.0,
+        "tracks": [],
+        "tracks_source": "detected",
+        "type": "frame",
+        "width": 640
+      }
+    },
+    {
+      "id": "yolo26s_coco_e2e_int8",
+      "sha256": "48888898144d2caffc9f6bd7bdd5153b36fd9981c7daf7b76131c135cd501466",
+      "config": "configs/models/coco_e2e.yaml",
+      "input_width": 640,
+      "input_height": 640,
+      "preprocess": "rga",
+      "conf_threshold": 0.25,
+      "frame": {
+        "corrected_from_frame_index": -1,
+        "detections": [
+          {
+            "bbox": [
+              110.5,
+              238.5,
+              225.125,
+              533.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.95556640625
+          },
+          {
+            "bbox": [
+              474.25,
+              233.875,
+              561.0,
+              521.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.95361328125
+          },
+          {
+            "bbox": [
+              211.875,
+              241.625,
+              284.5,
+              508.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9404296875
+          },
+          {
+            "bbox": [
+              88.0,
+              137.0,
+              556.0,
+              439.0
+            ],
+            "class_id": 5,
+            "class_name": "bus",
+            "score": 0.9267578125
+          },
+          {
+            "bbox": [
+              80.1875,
+              328.75,
+              126.25,
+              517.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.68798828125
+          }
+        ],
+        "frame_index": 0,
+        "height": 640,
+        "is_detection_frame": true,
+        "timestamp_ms": 0.0,
+        "tracks": [],
+        "tracks_source": "detected",
+        "type": "frame",
+        "width": 640
+      }
+    },
+    {
+      "id": "yolo26s_coco_fp16",
+      "sha256": "386cb69125156bc20bd5ee9dff75f7de472dfbed280b9a1d0bce94374f7cca45",
+      "config": "yolo_run/config/camera_coco640.yaml",
+      "input_width": 640,
+      "input_height": 640,
+      "preprocess": "rga",
+      "conf_threshold": 0.25,
+      "frame": {
+        "corrected_from_frame_index": -1,
+        "detections": [
+          {
+            "bbox": [
+              84.625,
+              136.0,
+              555.5,
+              440.25
+            ],
+            "class_id": 5,
+            "class_name": "bus",
+            "score": 0.958984375
+          },
+          {
+            "bbox": [
+              476.0,
+              232.75,
+              561.0,
+              522.0
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9453125
+          },
+          {
+            "bbox": [
+              109.875,
+              236.375,
+              225.875,
+              535.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.93896484375
+          },
+          {
+            "bbox": [
+              211.625,
+              241.125,
+              284.0,
+              510.5
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9072265625
+          },
+          {
+            "bbox": [
+              79.5625,
+              326.5,
+              126.125,
+              518.0
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.828125
+          }
+        ],
+        "frame_index": 0,
+        "height": 640,
+        "is_detection_frame": true,
+        "timestamp_ms": 0.0,
+        "tracks": [],
+        "tracks_source": "detected",
+        "type": "frame",
+        "width": 640
+      }
+    },
+    {
+      "id": "yolo26s_coco_fp16_int8",
+      "sha256": "bc5ad1150397ccaf8a25132c7b59d1bb07c8539f2acc9cf4bf088877dbd05e11",
+      "config": "yolo_run/config/camera_coco640.yaml",
+      "input_width": 640,
+      "input_height": 640,
+      "preprocess": "rga",
+      "conf_threshold": 0.25,
+      "frame": {
+        "corrected_from_frame_index": -1,
+        "detections": [
+          {
+            "bbox": [
+              118.26907348632812,
+              243.10865783691406,
+              223.3971405029297,
+              528.9255981445312
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.953772783279419
+          },
+          {
+            "bbox": [
+              466.50579833984375,
+              233.25289916992188,
+              551.92236328125,
+              519.06982421875
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.953772783279419
+          },
+          {
+            "bbox": [
+              223.3971405029297,
+              243.10865783691406,
+              285.8169250488281,
+              499.3583068847656
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9421885013580322
+          },
+          {
+            "bbox": [
+              95.27230834960938,
+              137.9805908203125,
+              561.7781372070312,
+              433.6532897949219
+            ],
+            "class_id": 5,
+            "class_name": "bus",
+            "score": 0.9228813648223877
+          },
+          {
+            "bbox": [
+              85.41655731201172,
+              331.8104553222656,
+              128.1248321533203,
+              525.6403198242188
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.6796113848686218
+          }
+        ],
+        "frame_index": 0,
+        "height": 640,
+        "is_detection_frame": true,
+        "timestamp_ms": 0.0,
+        "tracks": [],
+        "tracks_source": "detected",
+        "type": "frame",
+        "width": 640
+      }
+    },
+    {
+      "id": "yolo26s_coco_int8",
+      "sha256": "db181a50accc740a4c4e9b7349e14d594042df259be2fc81e37e69ba01d17eed",
+      "config": "yolo_run/config/camera_coco640.yaml",
+      "input_width": 640,
+      "input_height": 640,
+      "preprocess": "rga",
+      "conf_threshold": 0.25,
+      "frame": {
+        "corrected_from_frame_index": -1,
+        "detections": [
+          {
+            "bbox": [
+              118.26907348632812,
+              243.10865783691406,
+              223.3971405029297,
+              528.9255981445312
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.953772783279419
+          },
+          {
+            "bbox": [
+              466.50579833984375,
+              233.25289916992188,
+              551.92236328125,
+              519.06982421875
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.953772783279419
+          },
+          {
+            "bbox": [
+              223.3971405029297,
+              243.10865783691406,
+              285.8169250488281,
+              499.3583068847656
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.9421885013580322
+          },
+          {
+            "bbox": [
+              95.27230834960938,
+              137.9805908203125,
+              561.7781372070312,
+              433.6532897949219
+            ],
+            "class_id": 5,
+            "class_name": "bus",
+            "score": 0.9267427921295166
+          },
+          {
+            "bbox": [
+              85.41655731201172,
+              331.8104553222656,
+              128.1248321533203,
+              525.6403198242188
+            ],
+            "class_id": 0,
+            "class_name": "person",
+            "score": 0.6873342394828796
+          }
+        ],
+        "frame_index": 0,
+        "height": 640,
+        "is_detection_frame": true,
+        "timestamp_ms": 0.0,
+        "tracks": [],
+        "tracks_source": "detected",
+        "type": "frame",
+        "width": 640
+      }
+    }
+  ]
+}

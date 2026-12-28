@@ -113,7 +113,12 @@ print(json.dumps({re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower():d.version f
         installed = None
     report(installed == {name: version for name, (version, _) in wanted.items()} and len(wanted) == 5,
            'pip lock vs installed ownership', 'five pip packages; packaging/setuptools/wheel belong to Conda')
-    if WHEELS.is_dir():
+    try:
+        wheels_available = WHEELS.is_dir()
+    except PermissionError:
+        print('SKIP local wheel cache: inaccessible in this session (hashes not verified)')
+        return
+    if wheels_available:
         available = {digest(path) for path in WHEELS.glob('*.whl')}
         report(all(checksum in available for _, checksum in wanted.values()), 'local wheel SHA256', str(WHEELS))
     else:
@@ -148,21 +153,20 @@ def native_tools():
     else:
         print('SKIP MediaMTX: optional streaming server is not installed')
     for directory in ('yolo_run', 'test'):
-        if directory == 'test' and not (ROOT / directory).exists():
-            print('SKIP test native preset: board-local test suite is absent')
-            continue
         status, output = run(['/usr/bin/cmake', '--list-presets'], cwd=ROOT / directory)
         report(status == 0 and 'rk3588-release' in output, f'{directory} native preset')
-    for name in ('yolo_run', 'camera_run', 'camera_live', 'yolo_multi'):
+    for name in ('yolo_run', 'camera_run', 'camera_live', 'camera_multi_live', 'yolo_multi',
+                 'dual_inference_bench', 'edge_model_probe'):
         executable = ROOT / 'yolo_run/build-rk3588' / name
         if not executable.is_file():
-            print(f'SKIP ldd {name}: production binary not built')
+            print(f'SKIP ldd {name}: binary not built')
             continue
         status, output = run(['/usr/bin/ldd', str(executable)])
         links = dict(re.findall(r'^\s*(\S+) => (\S+)', output, re.MULTILINE))
-        expected = {'librknnrt.so': '/opt/rknn/runtime-2.5.0/lib/',
-                    'librga.so': '/opt/rockchip/librga/lib/'}
-        if name == 'camera_live':
+        expected = {'librknnrt.so': '/opt/rknn/runtime-2.5.0/lib/'}
+        if name != 'edge_model_probe':
+            expected['librga.so'] = '/opt/rockchip/librga/lib/'
+        if name in ('camera_live', 'camera_multi_live'):
             expected['librockchip_mpp.so.1'] = '/opt/rockchip/mpp/lib/'
         sdk_ok = all(links.get(library, '').startswith(prefix) for library, prefix in expected.items())
         system_ok = all(path.startswith(('/lib/aarch64-linux-gnu/', '/usr/lib/aarch64-linux-gnu/'))

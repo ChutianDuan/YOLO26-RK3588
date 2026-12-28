@@ -17,5 +17,6 @@ public:
 private:
     std::map<std::string, std::filesystem::path> gauges_;
     std::map<std::string, std::pair<uint64_t, uint64_t>> cpu_;
+    uint64_t last_wall_ns_ = 0, last_process_ns_ = 0;
 };
 } // namespace yolo::trace

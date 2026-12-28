@@ -1,0 +1,520 @@
+{
+  "run_id": "20261228-084126-single-camera-b47a108032",
+  "kind": "single-camera",
+  "clock": "arrival",
+  "window_seconds": 600,
+  "prediction_sha256": "26cedc96664ba32fe118e2e79d3d7d605b47bdcfcbd61c9deb151f1f44ee1617",
+  "samples_sha256": "29d2638c6c140eb0f5b54d5ebbcf03b7f243934b4d3648b4ada3bd3104e1c5ef",
+  "intervals": [
+    {
+      "start_seconds": 0,
+      "seconds": 60,
+      "detected_frames": 1801,
+      "detections_by_channel": [
+        1801
+      ],
+      "detection_fps": 30.016666666666666,
+      "latency_ms": {
+        "count": 1801,
+        "mean": 62.44515320203623,
+        "max": 76.11151799559593,
+        "p50": 64.18868699669838,
+        "p95": 65.72257199883461,
+        "p99": 67.49650201201439
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 20.846895074156897,
+        "cpu0_percent": 10.402561755680624,
+        "cpu1_percent": 3.90483898163333,
+        "cpu2_percent": 3.9832230514200893,
+        "cpu3_percent": 3.5572097345789,
+        "cpu4_percent": 38.365738209120344,
+        "cpu5_percent": 31.315088181427782,
+        "cpu6_percent": 38.51522463974251,
+        "cpu7_percent": 35.18517146021075,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 50.846,
+        "npu0_percent": 49.03333333333333,
+        "npu1_percent": 51.0,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 60,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 63.445929134587445,
+        "max": 67.49358400702477,
+        "p50": 63.94893601536751,
+        "p95": 65.00331699848175,
+        "p99": 65.6216549873352
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 21.05687330434338,
+        "cpu0_percent": 9.598564084671635,
+        "cpu1_percent": 4.293134227640878,
+        "cpu2_percent": 3.0221495258769573,
+        "cpu3_percent": 2.9036573465888567,
+        "cpu4_percent": 32.892717391948146,
+        "cpu5_percent": 40.33202236808394,
+        "cpu6_percent": 36.76767175418149,
+        "cpu7_percent": 37.68580348053451,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 49.0,
+        "npu0_percent": 49.0,
+        "npu1_percent": 51.0,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 120,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 63.99468524719278,
+        "max": 83.85007101297379,
+        "p50": 64.00814402103424,
+        "p95": 64.91727501153946,
+        "p99": 66.2668260037899
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 19.62479421079589,
+        "cpu0_percent": 10.869699509722798,
+        "cpu1_percent": 3.985348194683414,
+        "cpu2_percent": 3.5182386886147596,
+        "cpu3_percent": 3.3201947147970325,
+        "cpu4_percent": 34.49010749548707,
+        "cpu5_percent": 31.517605580981677,
+        "cpu6_percent": 36.39997907953382,
+        "cpu7_percent": 35.85241528918649,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 49.0,
+        "npu0_percent": 49.083333333333336,
+        "npu1_percent": 50.95,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 180,
+      "seconds": 60,
+      "detected_frames": 1801,
+      "detections_by_channel": [
+        1801
+      ],
+      "detection_fps": 30.016666666666666,
+      "latency_ms": {
+        "count": 1801,
+        "mean": 64.06953545350753,
+        "max": 69.41392999887466,
+        "p50": 64.13297799229622,
+        "p95": 65.11065199971199,
+        "p99": 65.55369600653648
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 22.066607063408984,
+        "cpu0_percent": 9.965629097063987,
+        "cpu1_percent": 7.148642171670887,
+        "cpu2_percent": 6.247562593394193,
+        "cpu3_percent": 6.84771119827822,
+        "cpu4_percent": 38.60668069725802,
+        "cpu5_percent": 35.51619235672038,
+        "cpu6_percent": 37.97601556158158,
+        "cpu7_percent": 36.01007824630911,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 49.0,
+        "npu0_percent": 49.03333333333333,
+        "npu1_percent": 51.0,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 240,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 64.20246579284469,
+        "max": 90.42428201436996,
+        "p50": 64.1761460006237,
+        "p95": 65.23665201663971,
+        "p99": 67.13541501760483
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 20.768677363041384,
+        "cpu0_percent": 7.06925041185525,
+        "cpu1_percent": 5.489662800371925,
+        "cpu2_percent": 5.175288657163191,
+        "cpu3_percent": 5.046155283357323,
+        "cpu4_percent": 36.96660918249052,
+        "cpu5_percent": 35.383157614189564,
+        "cpu6_percent": 39.18230727274249,
+        "cpu7_percent": 34.030386350105395,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 49.0,
+        "npu0_percent": 49.06666666666667,
+        "npu1_percent": 50.96666666666667,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 300,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 64.1276182678673,
+        "max": 68.17025598883629,
+        "p50": 64.28406199812889,
+        "p95": 65.48165401816368,
+        "p99": 66.76266297698021
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 21.401942473978732,
+        "cpu0_percent": 8.586860850605376,
+        "cpu1_percent": 6.090898493544249,
+        "cpu2_percent": 6.43490630786762,
+        "cpu3_percent": 5.831572441566152,
+        "cpu4_percent": 30.285533751805954,
+        "cpu5_percent": 34.198224372987404,
+        "cpu6_percent": 40.841269976445595,
+        "cpu7_percent": 39.68811189585233,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 48.076,
+        "npu0_percent": 49.06666666666667,
+        "npu1_percent": 51.0,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 360,
+      "seconds": 60,
+      "detected_frames": 1801,
+      "detections_by_channel": [
+        1801
+      ],
+      "detection_fps": 30.016666666666666,
+      "latency_ms": {
+        "count": 1801,
+        "mean": 64.09177873822665,
+        "max": 66.54624500870705,
+        "p50": 64.17877000570297,
+        "p95": 65.10277700424194,
+        "p99": 65.61290499567986
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 59,
+          "cpu0_percent": 59,
+          "cpu1_percent": 59,
+          "cpu2_percent": 59,
+          "cpu3_percent": 59,
+          "cpu4_percent": 59,
+          "cpu5_percent": 59,
+          "cpu6_percent": 59,
+          "cpu7_percent": 59,
+          "rss_peak_mib": 59,
+          "temperature_peak_c": 59,
+          "npu0_percent": 59,
+          "npu1_percent": 59,
+          "npu2_percent": 59
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 20.57050371346886,
+        "cpu0_percent": 13.683700544558137,
+        "cpu1_percent": 3.93977899184128,
+        "cpu2_percent": 3.388570362519802,
+        "cpu3_percent": 3.0448764518002682,
+        "cpu4_percent": 36.408198910153544,
+        "cpu5_percent": 31.673984722209923,
+        "cpu6_percent": 38.583331775862014,
+        "cpu7_percent": 34.54918428962936,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 48.076,
+        "npu0_percent": 49.016949152542374,
+        "npu1_percent": 51.0,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 420,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 64.4326338216828,
+        "max": 116.18276998400688,
+        "p50": 64.22868001461029,
+        "p95": 65.31252101063728,
+        "p99": 67.98099899291992
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 24.678791555230745,
+        "cpu0_percent": 16.517446754418895,
+        "cpu1_percent": 7.316515014444081,
+        "cpu2_percent": 5.787520317895248,
+        "cpu3_percent": 6.051776630936628,
+        "cpu4_percent": 44.89489325892723,
+        "cpu5_percent": 36.968643018494305,
+        "cpu6_percent": 35.54461961808776,
+        "cpu7_percent": 42.48174940831398,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 48.076,
+        "npu0_percent": 49.1,
+        "npu1_percent": 50.93333333333333,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 480,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 64.32559558666415,
+        "max": 70.56956002116203,
+        "p50": 64.37363901734352,
+        "p95": 65.93756699562073,
+        "p99": 66.96832498908043
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 25.600291703288626,
+        "cpu0_percent": 17.106737318736847,
+        "cpu1_percent": 7.954792575720913,
+        "cpu2_percent": 6.160262888956292,
+        "cpu3_percent": 5.700027974666625,
+        "cpu4_percent": 41.384670191053836,
+        "cpu5_percent": 45.38841046140298,
+        "cpu6_percent": 38.11461395072092,
+        "cpu7_percent": 40.67423797845471,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 48.076,
+        "npu0_percent": 49.13333333333333,
+        "npu1_percent": 50.96666666666667,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    },
+    {
+      "start_seconds": 540,
+      "seconds": 60,
+      "detected_frames": 1800,
+      "detections_by_channel": [
+        1800
+      ],
+      "detection_fps": 30.0,
+      "latency_ms": {
+        "count": 1800,
+        "mean": 65.44284333444304,
+        "max": 117.98411601781845,
+        "p50": 65.08297801017761,
+        "p95": 67.78703901171684,
+        "p99": 71.44369101524353
+      },
+      "resources": {
+        "sample_counts": {
+          "system_cpu_percent": 60,
+          "cpu0_percent": 60,
+          "cpu1_percent": 60,
+          "cpu2_percent": 60,
+          "cpu3_percent": 60,
+          "cpu4_percent": 60,
+          "cpu5_percent": 60,
+          "cpu6_percent": 60,
+          "cpu7_percent": 60,
+          "rss_peak_mib": 60,
+          "temperature_peak_c": 60,
+          "npu0_percent": 60,
+          "npu1_percent": 60,
+          "npu2_percent": 60
+        },
+        "thermal_sensor": "soc",
+        "system_cpu_percent": 25.731089838086394,
+        "cpu0_percent": 12.962015195751292,
+        "cpu1_percent": 7.487603382972635,
+        "cpu2_percent": 5.956692813189341,
+        "cpu3_percent": 5.622893384456904,
+        "cpu4_percent": 46.403972102863825,
+        "cpu5_percent": 42.30995989043019,
+        "cpu6_percent": 37.25550468633608,
+        "cpu7_percent": 45.477096183787445,
+        "rss_peak_mib": 125.12109375,
+        "temperature_peak_c": 48.076,
+        "npu0_percent": 49.13333333333333,
+        "npu1_percent": 50.96666666666667,
+        "npu2_percent": 0.0,
+        "rss_change_mib": 0.0
+      }
+    }
+  ]
+}

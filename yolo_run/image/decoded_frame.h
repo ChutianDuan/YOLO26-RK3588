@@ -25,6 +25,7 @@ struct Stamp {
     uint64_t frame_id = 0, dispatch = 0;
     double arrival_ms = 0;
     uint64_t pair_id = 0;
+    double paired_ms = 0, pair_skew_ms = 0;
     // 不限速回放可提前读到未来的媒体帧，延迟从实际到达时间算起。
     double latencyOrigin(bool unpaced) const { return unpaced ? arrival_ms : timestamp_ms; }
 };

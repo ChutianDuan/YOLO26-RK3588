@@ -1,6 +1,6 @@
 # OSNet x0.25 行人重识别
 
-三份模型均来自 WILDTRACK 微调后的 OSNet x0.25 `best.pth`（第 5 轮），由 RKNN-Toolkit2 2.5.0 编译，目标为 `rk3588`。板端在现有 `/home/yolo/yolo_run` 的 YOLO、RGA 和 ByteTrack 链路上增加 OSNet 特征提取，沿用 `/opt/rknn/runtime-2.5.0` 的 ARM64 SDK。
+三份模型均来自 WILDTRACK 微调后的 OSNet x0.25 `best.pth`（第 5 轮），由 RKNN-Toolkit2 2.5.0 编译，目标为 `rk3588`。板端在 `yolo_run/` 的 YOLO、RGA 和 ByteTrack 链路上增加 OSNet 特征提取，沿用 `/opt/rknn/runtime-2.5.0` 的 ARM64 SDK。
 
 ## 模型选择与校验
 
@@ -13,13 +13,12 @@
 余弦相似度来自 28 张独立验证裁剪。接入时可先用 FP16 核对整条链路，再用同一段多路输入对比 INT8 和混合版。各相机使用同一份 OSNet 权重，切换版本时重新建立特征缓存和全局轨迹。
 
 ```bash
-cd /home/yolo/yolo_model_rknn/osnet_x0_25
-sha256sum -c SHA256SUMS
+(cd yolo_model_rknn/osnet_x0_25 && sha256sum -c SHA256SUMS)
 ```
 
 ## OSNet 的板端接口
 
-双路摄像头程序 `camera_multi_live` 默认加载本目录的 FP16 权重。启动和回放命令见 [双摄部署说明](../../yolo_run/deploy/DUAL_CAMERA.md)。
+双路摄像头程序 `camera_multi_live` 默认加载本目录的 FP16 权重。通过 `--osnet-model` 可指定本目录的混合或 INT8 版本。[2026-12-28 板端属性查询](../../handbook/results/rk3588-20261228.json)确认全 INT8 权重输出为 affine INT8，混合和 FP16 权重输出为 FP16。应用层均请求浮点输出，避免重复反量化。查看[同框特征一致性实测](../../handbook/results/osnet-cosine-20261228.json)、[评估方法](../../handbook/models.md)和[双摄部署说明](../../yolo_run/deploy/DUAL_CAMERA.md)。
 
 1. 先按 YOLO 模型自己的后处理规则，将人框还原为原始解码帧的 `xyxy` 像素坐标。从该帧裁出同一条检测对应的行人区域，双线性缩放到 **宽 128、高 256**。OpenCV 的 BGR 图像需要转为 RGB。OSNet 裁剪直接缩放，沿用训练时的尺寸和处理方式。
 2. 常规 `rknn_inputs_set` 路径接收一张连续的 `uint8` RGB 图像，逻辑形状 `[1,256,128,3]`，长度 `98304` 字节。设置 `index=0`、`type=RKNN_TENSOR_UINT8`、`fmt=RKNN_TENSOR_NHWC`、`pass_through=0`。像素范围保持 `[0,255]`。模型内完成 `/255` 和训练时的均值 `[0.485, 0.456, 0.406]`、标准差 `[0.229, 0.224, 0.225]` 归一化。
@@ -30,12 +29,14 @@ sha256sum -c SHA256SUMS
 
 1. **YOLO 产生行人检测。** 按板端模型的类别表过滤 `person`，COCO YOLO26s 对应 `class_id=0`。对板端现有 YOLO26 one-to-one 模型，沿用项目内的 Top-K 后处理和坐标反变换。将 `camera_id`、`frame_id`、采集时间戳、原图框、置信度和 `det_id` 一起传给跟踪层。
 2. **每路相机单独运行 ByteTrack。** 局部轨迹用 `(camera_id, local_id)` 标识。空检测帧也按时间推进。WILDTRACK 参考值为高分和新轨迹门限 `0.35`、低分 `0.10`、高分匹配代价门限 `0.80`，2 FPS 时丢失缓冲 6 步（3 秒）。接入其他 FPS 时按实际时间换算缓冲。
-3. **为轨迹抽取外观特征。** 使用该轨迹对应的原始 YOLO 检测框。裁剪取样参考条件为置信度至少 `0.30`、裁剪宽高至少 `16×32`、裁到图像边界后保留至少 `50%` 面积。同一局部轨迹的两次取样相隔至少 1 秒。最近 3 秒内最多保留 3 个单位特征，平均后再次 L2 归一化。全局轨迹聚合最近 6 次有效局部特征更新。
+3. **为轨迹抽取外观特征。** 使用该轨迹对应的原始 YOLO 检测框。裁剪取样要求置信度至少 `0.30`、宽高至少 `16×32`、裁到图像边界后保留至少 `50%` 面积。同一局部轨迹的两次取样相隔至少 1 秒。[板端关联器](../../yolo_run/tracking/person_reid.cpp)在每条局部轨迹更新时保留最近 3 秒内至多 3 个单位特征，求和后再次 L2 归一化。全局记录维护每路的局部所有者，匹配时使用对侧局部特征。WILDTRACK 方案中的全局 6 次聚合尚未接入。
 4. **跨路匹配。** 以采集时间戳组成同步批次，先维护有效的旧绑定，再用余弦门控和匈牙利匹配为新观测分配全局 ID，允许未匹配。WILDTRACK 验证段使用 `cosine ≥ 0.65` 和 3 秒短时恢复窗口。同一时刻同一全局 ID 在每路相机至多对应一条局部轨迹。现场用同人/异人样本和实际转场时间重新选择阈值及恢复窗口。
 
-至少保存 `timestamp`、`camera_id`、`local_id`、`global_id`、`det_id`、`det_xyxy` 和 `score`。异步推理结果按原帧时间和轨迹键回填，裁剪使用与检测对应的原始帧。
+板端事件使用 `timestamp_ms`、`camera_id`、`local_id`、`global_id`、`det_id`、`det_xyxy` 和 `score`。异步推理结果按原帧时间和轨迹键回填，裁剪使用与检测对应的原始帧。
 
 ## 有共用地面标定时加入几何
+
+以下为有标定时的参考方法。当前 C++ 关联器使用外观和时间约束，Web 端地面投影不参与身份匹配。
 
 使用去畸变原图的人框底边中点 `((x1 + x2) / 2, y2)` 近似足点。用各相机内外参把足点投影到共同的米制地面坐标系。WILDTRACK 使用 `H = K[r1 r2 t]`，对足点乘 `H⁻¹` 后做齐次除法，结果由厘米换算成米。
 

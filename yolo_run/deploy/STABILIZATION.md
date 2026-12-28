@@ -1,12 +1,12 @@
 # camera_live 平移防抖
 
-当前已接入的 USB 摄像头使用 800×600 MJPEG、30 FPS。防抖默认开启，CPU 估计背景平移，RGA 用同一帧 ROI 完成检测预处理与显示补偿，RKNN 继续使用现有模型和输入布局。
+从仓库根目录执行。将 `CAM_A` 设为实际视频采集节点。本次使用的 USB 摄像头支持 800×600 MJPEG、30 FPS。防抖默认开启，CPU 估计背景平移，RGA 用同一帧 ROI 完成检测预处理与显示补偿，RKNN 继续使用现有模型和输入布局。
 
 ```bash
-bash /home/yolo/scripts/dev.sh build
+bash scripts/dev.sh build
 out=$(mktemp -d)
-/home/yolo/yolo_run/build-rk3588/camera_live \
-  --config /home/yolo/yolo_run/config/camera_coco640.yaml \
+env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live --device "$CAM_A" \
+  --config yolo_run/config/camera_coco640.yaml \
   --preview off --stabilize on --stabilize-alpha 0.15 \
   --max-frames 3000 --output "$out/live.jsonl"
 ```

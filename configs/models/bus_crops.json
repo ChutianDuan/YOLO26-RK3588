@@ -1,0 +1,6 @@
+[
+  {"image": "/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg", "xyxy": [476.0, 232.75, 561.0, 522.0]},
+  {"image": "/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg", "xyxy": [109.875, 236.375, 225.875, 535.5]},
+  {"image": "/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg", "xyxy": [211.625, 241.125, 284.0, 510.5]},
+  {"image": "/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg", "xyxy": [79.5625, 326.5, 126.125, 518.0]}
+]

@@ -21,6 +21,7 @@ struct DetectionResult {
     InferResult result;
     double detected_ms;
     int core;
+    double queued_ms = 0, dispatched_ms = 0;
 };
 
 struct OsnetResult {
@@ -35,13 +36,16 @@ using DualFrameScheduler = DualScheduler<DecodedFrame, DetectionResult>;
 
 class DualNpu {
 public:
+    struct CoreStats { std::atomic<uint64_t> detections{0}, osnet_runs{0}; };
     struct Callbacks {
         std::function<void(int, const Stamp&)> on_detection;
         std::function<void(OsnetResult)> on_osnet;
         std::function<void(const std::string&)> on_error;
     };
 
-    DualNpu(const AppConfig& config, const std::filesystem::path& osnet_model, bool shared, bool enable_reid);
+    DualNpu(const AppConfig& config, const std::filesystem::path& osnet_model, bool shared, bool enable_reid,
+            unsigned osnet_interval_ms = default_osnet_interval_ms,
+            unsigned osnet_queue_depth = default_osnet_queue_depth);
     ~DualNpu();
     DualNpu(const DualNpu&) = delete;
     DualNpu& operator=(const DualNpu&) = delete;
@@ -50,6 +54,7 @@ public:
     // 回调在 Worker 线程执行，调用方状态要保活到 join() 返回。
     void start(Callbacks callbacks);
     bool running() const { return workers_left_ != 0; }
+    const auto& counters() const { return counters_; }
     void join();
 
 private:
@@ -62,6 +67,7 @@ private:
     std::array<std::unique_ptr<ImagePreprocessor>, 3> preprocessors_;
     std::unique_ptr<reid::OsnetEngine> osnet_;
     std::atomic<int> workers_left_{0};
+    std::array<CoreStats, 3> counters_;
     std::vector<std::thread> workers_;
 };
 

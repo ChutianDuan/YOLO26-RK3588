@@ -1,0 +1,412 @@
+{
+  "date_utc": "2026-12-28",
+  "platform": "RK3588A",
+  "ctest_hardware": {
+    "status": "passed",
+    "total": 34,
+    "duration_seconds": 410.1,
+    "case_seconds": {
+      "camera_disconnect": 2.82,
+      "yuyv_disconnect": 2.15,
+      "dma_chain_replay": 2.45,
+      "dma_chain_camera": 2.7,
+      "dual_bindings_shared": 6.9,
+      "dual_bindings_dedicated": 6.85,
+      "mpp_completion": 0.05,
+      "replay_deadline": 2.34,
+      "replay_backpressure": 5.78,
+      "replay_ordered_stop": 2.53,
+      "encoder_timeout": 0.11,
+      "encoder_quarantine": 0.1,
+      "preview_window": 0.46,
+      "model_inventory": 5.22,
+      "stabilization_media": 0.63,
+      "coco_hardware": 1.19,
+      "stream_media": 1.74,
+      "stream_rtsp": 37.83,
+      "coco_stream": 37.79,
+      "coco_live": 6.2,
+      "camera_validation": 1.13,
+      "live_npu": 1.39,
+      "live_cli": 41.98,
+      "live_media": 0.31,
+      "camera_dma": 0.98,
+      "camera_preprocess": 0.23,
+      "camera_cli": 7.25,
+      "core": 0.65,
+      "hardware": 19.02,
+      "yolo_perf": 3.13,
+      "cli": 24.27,
+      "h264_source": 81.94,
+      "multi_video": 76.57,
+      "single_trace_live": 25.37
+    }
+  },
+  "ctest_cpu": {
+    "status": "passed",
+    "total": 25,
+    "duration_seconds": 38.36,
+    "case_seconds": {
+      "dual_cli_help": 0.26,
+      "prepared_bench_help": 0.21,
+      "dual_preflight": 20.71,
+      "osnet_layout": 0.02,
+      "coco_e2e": 0.01,
+      "video_detection": 0.56,
+      "multi_eof": 0.6,
+      "dual_timing": 0.04,
+      "dual_concurrency": 0.54,
+      "dual_tracking": 0.02,
+      "assignment": 0.13,
+      "web_frames": 0.51,
+      "source_timing": 0.15,
+      "yuyv_summary": 0.01,
+      "dual_live_core": 0.09,
+      "stabilization_core": 10.28,
+      "coco_core": 0.3,
+      "stream_publisher": 0.99,
+      "historical_paths": 0.68,
+      "split_benchmark_accounting": 0.92,
+      "live_core": 0.01,
+      "multi_scheduler": 0.02,
+      "multi_recorder": 0.59,
+      "multi_prediction": 0.01,
+      "single_trace_format": 0.68
+    }
+  },
+  "ctest_rga_submission": {
+    "status": "passed",
+    "total": 2,
+    "duration_seconds": 5.04,
+    "case_seconds": {
+      "dma_chain_replay": 2.33,
+      "dma_chain_camera": 2.7
+    }
+  },
+  "avc_result": {
+    "fps": 30.10699178900224,
+    "h264_frames": 1210,
+    "height": 720,
+    "lease_preserved": true,
+    "max_frame_bgr_mae": 1.5448875144675926,
+    "mean_bgr_mae": 1.4998223717406045,
+    "rotation_pool": 6,
+    "width": 1280,
+    "worst_frame_index": 504
+  },
+  "dual_probe_release": [
+    {
+      "cores": [
+        {
+          "core": 0,
+          "detections": 120,
+          "osnet_runs": 0
+        },
+        {
+          "core": 1,
+          "detections": 119,
+          "osnet_runs": 0
+        },
+        {
+          "core": 2,
+          "detections": 120,
+          "osnet_runs": 6
+        }
+      ],
+      "destroyed_contexts": 4,
+      "mpp_decoder_threads": 2,
+      "npu_worker_threads": 3,
+      "osnet_inputs_set": 6,
+      "rga_sync_nv12_bgr": 6,
+      "rga_sync_nv12_rgb": 359,
+      "schedule": "shared",
+      "yolo_bindings_by_camera_core": [
+        [
+          56,
+          66,
+          58
+        ],
+        [
+          64,
+          53,
+          62
+        ]
+      ],
+      "yolo_fd_bindings": 359,
+      "yolo_inputs_set": 0,
+      "yolo_registered_buffers": 3
+    },
+    {
+      "cores": [
+        {
+          "core": 0,
+          "detections": 142,
+          "osnet_runs": 0
+        },
+        {
+          "core": 1,
+          "detections": 136,
+          "osnet_runs": 0
+        },
+        {
+          "core": 2,
+          "detections": 0,
+          "osnet_runs": 6
+        }
+      ],
+      "destroyed_contexts": 3,
+      "mpp_decoder_threads": 2,
+      "npu_worker_threads": 3,
+      "osnet_inputs_set": 6,
+      "rga_sync_nv12_bgr": 6,
+      "rga_sync_nv12_rgb": 278,
+      "schedule": "dedicated",
+      "yolo_bindings_by_camera_core": [
+        [
+          142,
+          0,
+          0
+        ],
+        [
+          0,
+          136,
+          0
+        ]
+      ],
+      "yolo_fd_bindings": 278,
+      "yolo_inputs_set": 0,
+      "yolo_registered_buffers": 2
+    }
+  ],
+  "dual_probe_0711": {
+    "status": "passed",
+    "total": 2,
+    "duration_seconds": 13.45,
+    "case_seconds": {
+      "dual_bindings_shared": 6.75,
+      "dual_bindings_dedicated": 6.69
+    },
+    "results": [
+      {
+        "cores": [
+          {
+            "core": 0,
+            "detections": 120,
+            "osnet_runs": 0
+          },
+          {
+            "core": 1,
+            "detections": 120,
+            "osnet_runs": 0
+          },
+          {
+            "core": 2,
+            "detections": 120,
+            "osnet_runs": 6
+          }
+        ],
+        "destroyed_contexts": 4,
+        "mpp_decoder_threads": 2,
+        "npu_worker_threads": 3,
+        "osnet_inputs_set": 6,
+        "rga_sync_nv12_bgr": 6,
+        "rga_sync_nv12_rgb": 360,
+        "schedule": "shared",
+        "yolo_bindings_by_camera_core": [
+          [
+            58,
+            61,
+            61
+          ],
+          [
+            62,
+            59,
+            59
+          ]
+        ],
+        "yolo_fd_bindings": 360,
+        "yolo_inputs_set": 0,
+        "yolo_registered_buffers": 3
+      },
+      {
+        "cores": [
+          {
+            "core": 0,
+            "detections": 139,
+            "osnet_runs": 0
+          },
+          {
+            "core": 1,
+            "detections": 135,
+            "osnet_runs": 0
+          },
+          {
+            "core": 2,
+            "detections": 0,
+            "osnet_runs": 6
+          }
+        ],
+        "destroyed_contexts": 3,
+        "mpp_decoder_threads": 2,
+        "npu_worker_threads": 3,
+        "osnet_inputs_set": 6,
+        "rga_sync_nv12_bgr": 6,
+        "rga_sync_nv12_rgb": 274,
+        "schedule": "dedicated",
+        "yolo_bindings_by_camera_core": [
+          [
+            139,
+            0,
+            0
+          ],
+          [
+            0,
+            135,
+            0
+          ]
+        ],
+        "yolo_fd_bindings": 274,
+        "yolo_inputs_set": 0,
+        "yolo_registered_buffers": 2
+      }
+    ]
+  },
+  "dual_probe_sha256": "e9a38ad3a7b16c3d6d288f93ab960853e6941e2a0b3c022826a33d6e66c069d7",
+  "dma_chain": [
+    {
+      "rga_observation": "imcheck_t",
+      "results": [
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 157,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "MJPEG replay"
+        },
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 0,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "UVC"
+        }
+      ]
+    },
+    {
+      "rga_observation": "imcheck_t",
+      "results": [
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 157,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "MJPEG replay"
+        },
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 12,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "UVC"
+        }
+      ]
+    },
+    {
+      "rga_observation": "improcess",
+      "results": [
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 157,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rga_sync_nv12_rgb": 24,
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "MJPEG replay"
+        },
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 0,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rga_sync_nv12_rgb": 24,
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "UVC"
+        }
+      ]
+    },
+    {
+      "rga_observation": "improcess",
+      "results": [
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 157,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rga_sync_nv12_rgb": 24,
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "MJPEG replay"
+        },
+        {
+          "compared_frames": 24,
+          "control_inputs_set_calls": 24,
+          "control_rgb_bytes": 29491200,
+          "detections": 0,
+          "direct_inputs_set_calls": 0,
+          "direct_pixel_cpu_read_windows": 0,
+          "model": "yolo26s_coco_int8",
+          "rga_sync_nv12_rgb": 24,
+          "rknn_fd_bindings": 24,
+          "rknn_fd_imports": 1,
+          "rknn_fd_releases": 1,
+          "source": "UVC"
+        }
+      ]
+    }
+  ],
+  "release_dma_probe_sha256": "32d8ed2d37cce952a30c24b04177a859f0413b5bebf64ff0e071abc2d7f0ef6f",
+  "model_sha256": "db181a50accc740a4c4e9b7349e14d594042df259be2fc81e37e69ba01d17eed",
+  "tolerances": {
+    "score_abs": 1e-06,
+    "coordinates_abs_px": 0.001,
+    "class_id_order": "exact"
+  }
+}

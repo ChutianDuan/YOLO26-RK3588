@@ -1,6 +1,7 @@
 #include "video/video_inference.h"
 #include "image/image_processing.h"
 #include "tracking/byte_tracker.h"
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <stdexcept>
@@ -8,6 +9,24 @@
 #include <opencv2/videoio.hpp>
 
 namespace yolo {
+std::vector<TrackedDetection> visibleVideoTracks(const std::vector<TrackedDetection>& tracks, cv::Size size) {
+    // 即使 LK 观测在图内，Kalman 分别校正中心和宽高比后仍可能越界。
+    // 仅裁剪输出副本，下一帧光流和检测策略继续使用原始轨迹。
+    std::vector<TrackedDetection> visible;
+    visible.reserve(tracks.size());
+    for (auto track : tracks) {
+        auto& d = track.detection;
+        if (!std::isfinite(d.x1) || !std::isfinite(d.y1) || !std::isfinite(d.x2) || !std::isfinite(d.y2))
+            continue;
+        d.x1 = std::max(0.0F, d.x1);
+        d.y1 = std::max(0.0F, d.y1);
+        d.x2 = std::min(float(size.width), d.x2);
+        d.y2 = std::min(float(size.height), d.y2);
+        if (d.x1 < d.x2 && d.y1 < d.y2) visible.push_back(track);
+    }
+    return visible;
+}
+
 RunStats inferVideoFile(const std::filesystem::path& path, const AppConfig& config,
                        const InferFunction& infer, const FrameSink& sink) {
     UsageTimer timer;
@@ -17,22 +36,36 @@ RunStats inferVideoFile(const std::filesystem::path& path, const AppConfig& conf
     double fps = capture.get(cv::CAP_PROP_FPS);
     if (!std::isfinite(fps) || fps <= 0) throw std::runtime_error("video has no valid source FPS");
     stats.source_fps = fps;
+    stats.advertised_frames = advertisedFrameCount(capture.get(cv::CAP_PROP_FRAME_COUNT));
     DetectionPolicy policy(fps, config.video_detect_fps, config.video_stride_mode == "dynamic");
+    // 只在实际检测线程里计时，覆盖 BGR 到原图检测框。首帧同步后由唯一
+    // Worker 写入该直方图，只有取走最后一份结果后才会读出统计。
+    auto detect = [&](const cv::Mat& image, int64_t frame_index) {
+        const auto start = Clock::now();
+        auto result = infer(image, frame_index);
+        stats.detector.add(elapsedMs(start));
+        return result;
+    };
     std::unique_ptr<AsyncInferWorker> worker;
     ByteTracker tracker;
     MotionHistory history;
     std::vector<TrackedDetection> tracks;
     cv::Mat frame, next;
-    TrackingPreprocessor flow_preprocessor(config);
+    std::optional<TrackingPreprocessor> flow_preprocessor;
+    if (config.video_tracking && config.video_flow) flow_preprocessor.emplace(config);
     TrackingImage previous_gray, gray;
     std::vector<cv::Mat> previous_pyramid, current_pyramid;
     // OpenCV 解码得到 CPU BGR Mat；检测和 LK 各用自己的预处理器/DMA 缓冲。
     // 灰度固定双槽保存前后帧；金字塔可能引用灰度内存，必须先释放视图再释放读租约。
+    // grab 失败可能是 EOF 或解码提前结束，保留已完成帧并在汇总中核对容器帧数。
+    // 成功 grab 后取不出图像则是明确的解码错误，不能当作正常结束。
     auto read = [&](cv::Mat& target) {
         const auto t = Clock::now();
-        const bool ok = capture.read(target);
-        if (ok && !target.empty()) stats.decode.add(elapsedMs(t));
-        return ok && !target.empty();
+        if (!capture.grab()) return false;
+        if (!capture.retrieve(target) || target.empty())
+            throw std::runtime_error("cannot retrieve video frame " + std::to_string(stats.decode.count));
+        stats.decode.add(elapsedMs(t));
+        return true;
     };
     if (!read(frame)) throw std::runtime_error("video has no readable frames");
     const auto size = frame.size();
@@ -45,10 +78,32 @@ RunStats inferVideoFile(const std::filesystem::path& path, const AppConfig& conf
         output.frame_index = index;
         output.timestamp_ms = index * 1000.0 / fps;
         output.width = frame.cols; output.height = frame.rows;
+        // 逐帧对照只消费本帧检测。关闭 LK 可独立测量 ByteTrack 并避免灰度 DMA 分配。
+        if (!flow_preprocessor) {
+            auto result = detect(frame, index);
+            if (result.frame_index != index) throw std::runtime_error("unexpected detector frame index");
+            stats.add(result);
+            output.is_detection_frame = true;
+            output.detections = std::move(result.detections);
+            if (config.video_tracking) {
+                const auto start = Clock::now();
+                tracks = tracker.update(output.detections, index);
+                stats.tracker.add(elapsedMs(start));
+                output.tracks = visibleVideoTracks(tracks, size);
+                output.tracks_source = "detected";
+            } else {
+                output.tracks_source = "disabled";
+            }
+            sink(frame, output);
+            ++stats.frames;
+            ++index;
+            if (!read(frame)) break;
+            continue;
+        }
         const auto tracking_start = Clock::now();
         double flow_ms = 0, tracker_ms = 0;
         // 每帧准备跟踪灰度图：RGA 输出 NV12，CPU 直接通过带 stride 的 Mat 读取 Y 平面。
-        gray = flow_preprocessor.prepare(frame);
+        gray = flow_preprocessor->prepare(frame);
         stats.flow_prepare.add(elapsedMs(tracking_start));
         stats.flow_width = gray.gray.cols; stats.flow_height = gray.gray.rows;
         double compensation_ms = 0;
@@ -111,14 +166,14 @@ RunStats inferVideoFile(const std::filesystem::path& path, const AppConfig& conf
         const bool forced = refresh || (config.video_stride_mode == "dynamic" && isSevereWeakQualityDrop(weak.quality));
         if (index == 0 || (!output.is_detection_frame && (forced || policy.due(index)))) {
             if (!worker) {
-                auto result = infer(frame, index);
+                auto result = detect(frame, index);
                 if (result.frame_index != index) throw std::runtime_error("sync result source mismatch");
                 apply(std::move(result), false);
                 policy.submitted(index);
                 if (forced) ++stats.forced_detections;
                 // 首帧同步建立轨迹；此后仅固定 Worker 调用检测链路，不并发使用同一预处理器。
                 if (index == 0 && config.video_model_async && policy.base > 1)
-                    worker = std::make_unique<AsyncInferWorker>(infer);
+                    worker = std::make_unique<AsyncInferWorker>(detect);
             } else if (worker->submit(frame, index)) {
                 policy.submitted(index);
                 ++stats.async_submissions;
@@ -132,8 +187,8 @@ RunStats inferVideoFile(const std::filesystem::path& path, const AppConfig& conf
         stats.flow.add(flow_ms);
         stats.flow_compensation.add(compensation_ms);
         stats.tracker.add(tracker_ms);
-        output.tracks = tracks;
-        if (!output.is_detection_frame) output.tracks_source = tracks.empty() ? "empty" : "lk";
+        output.tracks = visibleVideoTracks(tracks, size);
+        if (!output.is_detection_frame) output.tracks_source = output.tracks.empty() ? "empty" : "lk";
         sink(frame, output);
         ++stats.frames;
         if (!has_next) break;

@@ -1,7 +1,7 @@
 #include "image/image_processing.h"
 #include "image/dma_buffer.h"
 #include "image/frame_lease.h"
-#include "profiling/trace.h"
+#include "metrics/trace.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,6 +17,14 @@ namespace {
 void checkRga(IM_STATUS status, const char* operation) {
     if (status != IM_STATUS_SUCCESS && status != IM_STATUS_NOERROR)
         throw std::runtime_error(std::string(operation) + ": " + imStrError(status));
+}
+
+void checkRgaCompletion(IM_STATUS status, const char* operation) {
+    if (status != IM_STATUS_SUCCESS && status != IM_STATUS_NOERROR) {
+        // imcheck 的参数错误可以抛异常。提交后无法确认 DMA 结束时禁止展开栈、归还帧。
+        std::cerr << "fatal: " << operation << " completion uncertain: " << imStrError(status) << '\n';
+        std::terminate();
+    }
 }
 
 // Mat 可以是 ROI；按真实行地址上传到对齐后的 DMA 行，并清零每行尾部。
@@ -108,7 +116,7 @@ public:
         im_opt_t options{};
         // 按任务限定到 RGA3，避免分配到受地址/格式限制的 RGA2；不修改全局调度配置。
         options.core = IM_SCHEDULER_RGA3_CORE0 | IM_SCHEDULER_RGA3_CORE1;
-        checkRga(improcess(src, dst, {}, sr, dr, {}, -1, nullptr, &options, IM_SYNC), "RGA resize/BGR to RGB");
+        checkRgaCompletion(improcess(src, dst, {}, sr, dr, {}, -1, nullptr, &options, IM_SYNC), "RGA BGR to RGB");
         // IM_SYNC 返回后 RGA 已完成写入，再把同一个目标 FD 交给 RKNN。
         return makeDmaInput(bgr.cols, bgr.rows, g);
     }
@@ -140,12 +148,7 @@ public:
         im_opt_t options{};
         options.core = IM_SCHEDULER_RGA3_CORE0 | IM_SCHEDULER_RGA3_CORE1;
         const auto status = improcess(src, dst, {}, sr, dr, {}, -1, nullptr, &options, IM_SYNC);
-        if (status != IM_STATUS_SUCCESS && status != IM_STATUS_NOERROR) {
-            // 无法确认硬件是否仍访问源帧时，不展开栈并提前 QBUF/释放内存。
-            std::cerr << "fatal: RGA YUYV execution failed: " << imStrError(status)
-                      << "; terminating before DMA memory release\n";
-            std::terminate();
-        }
+        checkRgaCompletion(status, "RGA YUYV");
         return makeDmaInput(f.width, f.height, g);
     }
     TensorInput prepareNv12(const Nv12FrameView& f, const cv::Rect& source_roi) {
@@ -167,10 +170,7 @@ public:
         trace::Scope rga_call(trace::Rga);
         const auto rc = improcess(src, dst, {}, sr, dr, {}, -1, nullptr, &options, IM_SYNC);
         rga_call.end();
-        if (rc != IM_STATUS_SUCCESS && rc != IM_STATUS_NOERROR) {
-            std::cerr << "fatal: RGA NV12 completion uncertain: " << imStrError(rc) << '\n';
-            std::terminate();
-        }
+        checkRgaCompletion(rc, "RGA NV12");
         return makeDmaInput(f.width, f.height, g, std::move(slot));
     }
 
@@ -238,7 +238,7 @@ public:
         // NV12 要求可见宽高为偶数；跟踪坐标使用实际取整后的 X/Y 缩放比例。
         const int width = std::max(2, cvRound(bgr.cols * config.lk_scale / 2) * 2);
         const int height = std::max(2, cvRound(bgr.rows * config.lk_scale / 2) * 2);
-        // LK 同时需要前后两帧；只选择没有外部读租约的槽，不扩展成无限帧池。
+        // LK 图像始终在同一个跟踪线程中生产和使用。此处引用计数仅检查前后两帧寿命。
         std::shared_ptr<DmaBuffer>* selected = nullptr;
         for (auto& slot : output) if (!slot || slot.use_count() == 1) { selected = &slot; break; }
         if (!selected) throw std::runtime_error("both LK DMA frames are still leased");
@@ -260,7 +260,7 @@ public:
         checkRga(imcheck(src, dst, {}, {}, 0), "LK RGA layout check");
         im_opt_t options{};
         options.core = IM_SCHEDULER_RGA3_CORE0 | IM_SCHEDULER_RGA3_CORE1;
-        checkRga(improcess(src, dst, {}, {}, {}, {}, -1, nullptr, &options, IM_SYNC), "LK RGA resize/grayscale");
+        checkRgaCompletion(improcess(src, dst, {}, {}, {}, {}, -1, nullptr, &options, IM_SYNC), "LK RGA grayscale");
         auto read_lease = std::make_shared<CpuAccess>(destination, DMA_BUF_SYNC_READ);
         // gray 只是 DMA-BUF 的带 stride 的 Y 平面视图，没有再次复制灰度像素。
         // 与检测目标不同，LK 在 CPU 上读取 gray，READ 租约必须覆盖 gray/金字塔使用期。

@@ -23,6 +23,9 @@ struct AppConfig {
     std::string video_stride_mode = "dynamic";
     int opencv_threads = 2;
     int inference_timeout_ms = 1000;
+    bool video_tracking = true;
+    bool video_flow = true;  // 关闭 LK 时用每个源帧的检测直接校正 ByteTrack。
+    std::string output_interface = "split";
 };
 
 AppConfig loadAppConfig(const std::string& path);

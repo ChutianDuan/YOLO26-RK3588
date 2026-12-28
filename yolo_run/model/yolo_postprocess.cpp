@@ -1,4 +1,5 @@
 #include "model/yolo_postprocess.h"
+#include "model/tensor_validation.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -7,16 +8,46 @@
 
 namespace yolo {
 namespace {
-void validateQuantization(const rknn_tensor_attr& a) {
-    if (a.type != RKNN_TENSOR_FLOAT16 && a.type != RKNN_TENSOR_FLOAT32 && a.type != RKNN_TENSOR_INT8)
-        throw std::runtime_error("unsupported tensor type");
-    if (a.type == RKNN_TENSOR_INT8 && (a.qnt_type != RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC
-        || !std::isfinite(a.scale) || a.scale <= 0 || a.zp < -128 || a.zp > 127))
-        throw std::runtime_error("invalid INT8 affine quantization");
+constexpr size_t e2e_rows = 300;
+constexpr size_t e2e_columns = 6;
+
+void validateGeometry(const TensorInput& input, const AppConfig& c) {
+    if (c.num_classes <= 0 ||
+        (!c.class_conf_thresholds.empty() && c.class_conf_thresholds.size() != size_t(c.num_classes)) ||
+        input.image_width <= 0 || input.image_height <= 0 ||
+        !std::isfinite(input.letterbox.scale_x) || !std::isfinite(input.letterbox.scale_y) ||
+        !std::isfinite(input.letterbox.pad_w) || !std::isfinite(input.letterbox.pad_h) ||
+        input.letterbox.scale_x <= 0 || input.letterbox.scale_y <= 0)
+        throw std::runtime_error("invalid YOLO26 decoder input");
 }
+
+// Both exports supply decoded xyxy in model pixels. Keep the unclipped area
+// for the ReID crop quality gate, including boxes crossing the image boundary.
+void appendDetection(std::vector<Detection>& detections, const TensorInput& input, const AppConfig& c,
+                     int cls, float score, const float* xy, size_t step) {
+    const float threshold = !c.class_conf_thresholds.empty() && c.class_conf_thresholds[cls] >= 0
+        ? c.class_conf_thresholds[cls] : c.conf_threshold;
+    if (!(score >= threshold && score <= 1)) return;
+    const float x1 = (xy[0] - input.letterbox.pad_w) / input.letterbox.scale_x;
+    const float y1 = (xy[step] - input.letterbox.pad_h) / input.letterbox.scale_y;
+    const float x2 = (xy[2 * step] - input.letterbox.pad_w) / input.letterbox.scale_x;
+    const float y2 = (xy[3 * step] - input.letterbox.pad_h) / input.letterbox.scale_y;
+    if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) || !std::isfinite(y2)) return;
+    Detection d;
+    d.class_id = cls;
+    d.score = score;
+    d.x1 = std::clamp(x1, 0.0F, float(input.image_width));
+    d.y1 = std::clamp(y1, 0.0F, float(input.image_height));
+    d.x2 = std::clamp(x2, 0.0F, float(input.image_width));
+    d.y2 = std::clamp(y2, 0.0F, float(input.image_height));
+    if (d.x2 > d.x1 && d.y2 > d.y1) {
+        d.visible_fraction = ((d.x2 - d.x1) * (d.y2 - d.y1)) / ((x2 - x1) * (y2 - y1));
+        detections.push_back(d);
+    }
 }
+}  // namespace
+
 void validateModelLayout(const rknn_tensor_attr& in, const std::vector<rknn_tensor_attr>& out, const AppConfig& c) {
-    // 解码后的 one2one 导出契约：RGB NHWC、boxes[1,4,N] / scores[1,C,N]。
     // 先验证维度、类型和量化参数，避免形状近似的其他 YOLO 模型被误解码。
     if (in.n_dims != 4 || in.fmt != RKNN_TENSOR_NHWC || in.dims[0] != 1 ||
         in.dims[1] != unsigned(c.input_height) || in.dims[2] != unsigned(c.input_width) || in.dims[3] != 3 ||
@@ -24,6 +55,19 @@ void validateModelLayout(const rknn_tensor_attr& in, const std::vector<rknn_tens
         throw std::runtime_error("RKNN input must be [1," + std::to_string(c.input_height) + "," +
                                  std::to_string(c.input_width) + ",3] NHWC");
     validateQuantization(in);
+    if (c.output_interface == "e2e") {
+        if (out.size() != 1) throw std::runtime_error("YOLO26 COCO e2e requires one output");
+        const auto& a = out.front();
+        // The supplied integrated models retain FP16 in the TopK/Gather path,
+        // including the two quantized variants. Never apply a shared INT8 scale.
+        if (c.input_width != 640 || c.input_height != 640 || c.num_classes != 80 || !c.use_letterbox ||
+            a.n_dims != 3 || a.dims[0] != 1 || a.dims[1] != e2e_rows || a.dims[2] != e2e_columns ||
+            a.n_elems != e2e_rows * e2e_columns || a.type != RKNN_TENSOR_FLOAT16 ||
+            a.fmt != RKNN_TENSOR_UNDEFINED || std::strncmp(a.name, "output0", sizeof(a.name)) != 0)
+            throw std::runtime_error("expected YOLO26 COCO e2e output0 FP16 [1,300,6]");
+        return;
+    }
+    if (c.output_interface != "split") throw std::runtime_error("unknown YOLO26 output interface");
     if (out.size() != 2) throw std::runtime_error("YOLO26 requires exactly boxes and scores outputs");
     bool boxes = false, scores = false;
     uint32_t anchors = 0;
@@ -46,17 +90,25 @@ void validateModelLayout(const rknn_tensor_attr& in, const std::vector<rknn_tens
         else throw std::runtime_error("expected boxes[1,4,N] and scores[1," + std::to_string(c.num_classes) + ",N]");
     }
     if (!boxes || !scores) throw std::runtime_error("missing YOLO26 output");
+    // Both deployed split families concatenate one grid per stride 8/16/32.
+    // Two mutually consistent tensors can still belong to a different head.
+    const bool coco = c.input_width == 640 && c.input_height == 640 && c.num_classes == 80;
+    const bool traffic = c.input_width == 800 && c.input_height == 608 && c.num_classes == 10;
+    if (coco || traffic) {
+        uint32_t expected = 0;
+        for (int stride : {8, 16, 32})
+            expected += (c.input_width / stride) * (c.input_height / stride);
+        if (anchors != expected)
+            throw std::runtime_error("expected " + std::to_string(expected) + " YOLO26 split candidates");
+    }
 }
 
 std::vector<Detection> decodeYolo26(const float* boxes, const float* scores, size_t anchors,
                                    const TensorInput& input, const AppConfig& c,
                                    YoloPostprocessScratch* scratch) {
-    if (!boxes || !scores || anchors == 0 || c.num_classes <= 0 ||
-        (!c.class_conf_thresholds.empty() && c.class_conf_thresholds.size() != size_t(c.num_classes)) ||
-        input.image_width <= 0 || input.image_height <= 0 ||
-        !std::isfinite(input.letterbox.scale_x) || !std::isfinite(input.letterbox.scale_y) ||
-        input.letterbox.scale_x <= 0 || input.letterbox.scale_y <= 0)
-        throw std::runtime_error("invalid YOLO26 decoder input");
+    validateGeometry(input, c);
+    if (!boxes || !scores || anchors == 0 || c.output_interface != "split")
+        throw std::runtime_error("invalid YOLO26 split decoder input");
     // 对齐当前 YOLO26 one-to-one 导出：先按每个候选的最高类别分数选 TopK，
     // 再对候选/类别组合选 TopK；同一候选可保留多个类别，不额外执行 NMS。
     // 并列分数按原始次序排序，与参考 NumPy 稳定排序一致，尤其影响 INT8 大量同分情况。
@@ -105,34 +157,25 @@ std::vector<Detection> decodeYolo26(const float* boxes, const float* scores, siz
     detections.reserve(pair_count);
     for (size_t rank = 0; rank < pair_count; ++rank) {
         const auto& pair = pairs[rank];
-        const size_t i = pair.anchor;
-        const int cls = pair.cls;
-        const float score = pair.score;
-        const float threshold = !c.class_conf_thresholds.empty() && c.class_conf_thresholds[cls] >= 0
-            ? c.class_conf_thresholds[cls] : c.conf_threshold;
-        if (score < threshold) continue;
-        // Runtime 输出已是 FP32，不能再次按 scale/zp 手工反量化。
-        float xy[4];
-        bool finite = true;
-        for (size_t j = 0; j < 4; ++j) { xy[j] = boxes[j * anchors + i]; finite &= std::isfinite(xy[j]); }
-        if (!finite) continue;
-        Detection d;
-        d.class_id = cls;
-        d.score = score;
-        // 先减去 letterbox 左/上填充，再分别除以实际 X/Y 比例，恢复到原图像素坐标。
-        // 限制到原图边界，并在下方剔除退化框；原始 BGR 图像不需要反向缩放。
-        const float x1 = (xy[0] - input.letterbox.pad_w) / input.letterbox.scale_x;
-        const float y1 = (xy[1] - input.letterbox.pad_h) / input.letterbox.scale_y;
-        const float x2 = (xy[2] - input.letterbox.pad_w) / input.letterbox.scale_x;
-        const float y2 = (xy[3] - input.letterbox.pad_h) / input.letterbox.scale_y;
-        d.x1 = std::clamp(x1, 0.0F, float(input.image_width));
-        d.y1 = std::clamp(y1, 0.0F, float(input.image_height));
-        d.x2 = std::clamp(x2, 0.0F, float(input.image_width));
-        d.y2 = std::clamp(y2, 0.0F, float(input.image_height));
-        if (d.x2 > d.x1 && d.y2 > d.y1) {
-            d.visible_fraction = ((d.x2 - d.x1) * (d.y2 - d.y1)) / ((x2 - x1) * (y2 - y1));
-            detections.push_back(d);
-        }
+        appendDetection(detections, input, c, pair.cls, pair.score, boxes + pair.anchor, anchors);
+    }
+    return detections;
+}
+
+std::vector<Detection> decodeYolo26E2E(const std::vector<float>& rows, const TensorInput& input,
+                                      const AppConfig& c) {
+    validateGeometry(input, c);
+    if (c.output_interface != "e2e" || c.num_classes != 80 || rows.size() != e2e_rows * e2e_columns)
+        throw std::runtime_error("invalid YOLO26 COCO e2e decoder input");
+    // Top-K is already part of the RKNN graph. Preserve order and same-box
+    // multi-class detections, and validate class IDs before converting to int.
+    std::vector<Detection> detections;
+    detections.reserve(e2e_rows);
+    for (size_t offset = 0; offset < rows.size(); offset += e2e_columns) {
+        const float* row = rows.data() + offset;
+        const float cls = row[5];
+        if (!(cls >= 0 && cls < c.num_classes && std::floor(cls) == cls)) continue;
+        appendDetection(detections, input, c, static_cast<int>(cls), row[4], row, 1);
     }
     return detections;
 }

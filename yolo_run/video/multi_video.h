@@ -1,5 +1,6 @@
 #pragma once
 #include <csignal>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -14,6 +15,13 @@ struct Options {
     double duration_seconds = 0;
     double detect_fps = 0; // 0: all published frames compete for NPU workers.
     double track_max_age_ms = 500;
+    std::string decoder = "opencv";
+    int decode_threads = 1; // FFmpeg codec threads per channel, not NPU workers.
+
+    // 源帧与输出 tick 都使用左闭右开窗口。不能把下一次预读计入本次实验。
+    bool beyondWindow(int64_t index, double fps) const {
+        return index > 0 && duration_seconds > 0 && index + 1e-9 >= duration_seconds * fps;
+    }
 };
 // Test instrumentation runs on the owning thread; callbacks must be thread safe.
 struct Callbacks {

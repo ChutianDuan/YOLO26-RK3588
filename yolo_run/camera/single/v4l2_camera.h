@@ -1,4 +1,5 @@
 #pragma once
+#include "camera/common/capture_error.h"
 #include <csignal>
 #include <memory>
 #include <optional>
@@ -16,14 +17,15 @@ struct CameraFormat {
 };
 struct CameraCounters {
     uint64_t dequeued = 0, stale_dropped = 0, corrupt_dropped = 0, sequence_gaps = 0;
-    uint32_t first_sequence = 0, last_sequence = 0;
+    uint64_t sequence_dropped = 0, timestamp_dropped = 0;
+    int64_t first_sequence = -1, last_sequence = -1;
     double first_timestamp_ms = 0, last_timestamp_ms = 0;
 };
 struct CameraFrame {
     // image.owner 是归还采集槽的租约；image.dma 是分配所有者。
     // data 指向的源图在 owner 生命周期内有效，RGA 读完前不能主动释放该 owner。
     YuyvFrameView image;
-    uint32_t sequence = 0;
+    int64_t sequence = 0;
     double timestamp_ms = 0;
     bool timestamp_from_driver = false;
 };
@@ -39,6 +41,8 @@ public:
     std::optional<CameraFrame> next(const volatile sig_atomic_t* stop = nullptr);
     CameraFormat format() const;
     CameraCounters counters() const;
+    // 首次显式停止会报告最后一个租约延迟返回的 QBUF 故障或 STREAMOFF 故障。
+    // 此时采集已停止，后续 stop() 与析构不重复入队或抛出。
     void stop();
 private:
     class State;

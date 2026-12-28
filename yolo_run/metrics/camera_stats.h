@@ -18,12 +18,13 @@ public:
     void captureWait(double ms) { capture_wait_.add(ms); }
     void inferred(const InferResult& result) { run_.add(result); ++run_.frames; }
     nlohmann::json frameEvent(const AppConfig& config, const InferResult& result,
-                             uint32_t sequence, double timestamp, bool driver_timestamp, double latency);
+                             int64_t sequence, double timestamp, bool driver_timestamp, double latency);
     void snapshot(double ms, uint64_t bytes) { snapshot_timing_.add(ms); snapshot_bytes_ = bytes; }
     nlohmann::json resourceEvent();
     void finishTiming() { timer_.finish(run_); }
     nlohmann::json summary(const CameraFormat& format, const CameraCounters& before,
-                           const CameraCounters& after, bool stopping, const std::string& error) const;
+                           const CameraCounters& after, bool stopping, const std::string& error,
+                           bool capture_error = false, const std::string& shutdown_error = {}) const;
 
     uint64_t frames() const { return run_.frames; }
     double runningFps() const { return run_.frames * 1000.0 / elapsedMs(timer_.start); }

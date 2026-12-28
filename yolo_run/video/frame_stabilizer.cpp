@@ -1,6 +1,6 @@
 #include "video/frame_stabilizer.h"
 #include "image/dma_buffer.h"
-#include "profiling/trace.h"
+#include "metrics/trace.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

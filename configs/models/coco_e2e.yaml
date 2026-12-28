@@ -1,0 +1,18 @@
+# YOLO26s COCO integrated Top-K, one FP16 output [1,300,6].
+model_path: ../../yolo_model_rknn/yolo26s_coco_e2e/yolo26s_coco_e2e_fp16.rknn
+labels_path: ../../yolo_model_rknn/yolo26s_coco_e2e/yolo26s_coco_e2e_classes.json
+output_interface: e2e
+input_width: 640
+input_height: 640
+num_classes: 80
+conf_threshold: 0.25
+class_conf_thresholds: []
+preprocess: rga
+use_letterbox: true
+lk_preprocess: rga
+lk_scale: 1.0
+video_detect_fps: 0
+video_model_async: false
+video_stride_mode: dynamic
+opencv_threads: 2
+inference_timeout_ms: 1000

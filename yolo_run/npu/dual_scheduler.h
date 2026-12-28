@@ -1,6 +1,7 @@
 #pragma once
 
 #include "image/decoded_frame.h"
+#include "npu/dual_schedule_options.h"
 #include "tracking/person_reid.h"
 #include <algorithm>
 #include <array>
@@ -23,12 +24,21 @@ public:
         reid::Observation observation;
         std::shared_ptr<cv::Mat> rgb;
         double queued_ms;
+        reid::CropLease pending{};
     };
     struct DetectionJob { Frame frame; int camera; uint64_t order; double queued_ms; };
     using Job = std::variant<DetectionJob, Crop>;
     struct Stats { uint64_t replaced = 0, crop_replaced = 0, crop_expired = 0; };
+    struct Snapshot {
+        Stats stats;
+        size_t waiting, outstanding, crops;
+        size_t crop_capacity = 0;
+    };
 
-    DualScheduler(bool shared, bool reid) : shared_(shared), reid_(reid) {}
+    DualScheduler(bool shared, bool reid, unsigned osnet_interval_ms = default_osnet_interval_ms,
+                  unsigned osnet_queue_depth = default_osnet_queue_depth)
+        : osnet_interval_ms_(checkedOsnetIntervalMs(osnet_interval_ms)),
+          osnet_queue_depth_(checkedOsnetQueueDepth(osnet_queue_depth)), shared_(shared), reid_(reid) {}
 
     void putFrame(int camera, Frame frame, double now) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -44,19 +54,25 @@ public:
         changed_.notify_all();
     }
     bool wantsCrop(int camera, int local_id, double timestamp) {
+        // 未提供调度时刻时，仅用本帧源时间作下界，避免混入其他时钟。
+        return wantsCrop(camera, local_id, timestamp, timestamp);
+    }
+    bool wantsCrop(int camera, int local_id, double timestamp, double now) {
         std::lock_guard<std::mutex> lock(mutex_);
+        expireCropsLocked(channels_[camera], now);
         return wantsCropLocked(camera, local_id, timestamp);
     }
     void putCrop(Crop crop) {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto& obs = crop.observation;
         auto& channel = channels_[obs.camera_id];
+        expireCropsLocked(channel, crop.queued_ms);
         if (!wantsCropLocked(obs.camera_id, obs.local_id, obs.timestamp_ms)) return;
         if (crop.queued_ms - obs.timestamp_ms > reid::max_sample_age_ms) {
             ++channel.stats.crop_expired;
             return;
         }
-        if (channel.crops.size() == 8) {
+        if (channel.crops.size() == osnet_queue_depth_) {
             channel.crops.pop_front();
             ++channel.stats.crop_replaced;
         }
@@ -130,8 +146,13 @@ public:
         changed_.notify_all();
     }
     Stats stats(int camera) {
+        return snapshot(camera).stats;
+    }
+    Snapshot snapshot(int camera) {
         std::lock_guard<std::mutex> lock(mutex_);
-        return channels_[camera].stats;
+        const auto& channel = channels_[camera];
+        return {channel.stats, channel.waiting ? 1U : 0U, channel.outstanding,
+                channel.crops.size(), reid_ ? osnet_queue_depth_ : 0U};
     }
 
 private:
@@ -151,8 +172,17 @@ private:
             if (handles(core, camera) && (!channels_[camera].input_finished || channels_[camera].waiting)) return false;
         return true;
     }
+    // 每路由一个裁剪线程按源时序入队。去重和满队替换前也要清除过期项并归还批次租约。
+    static void expireCropsLocked(Channel& channel, double now) {
+        while (!channel.crops.empty() &&
+               now - channel.crops.front().observation.timestamp_ms > reid::max_sample_age_ms) {
+            channel.crops.pop_front();
+            ++channel.stats.crop_expired;
+        }
+    }
     bool wantsCropLocked(int camera, int local_id, double timestamp) const {
-        if (cancelled_ || crops_finished_ || (active_crop_ && *active_crop_ == std::pair{camera, local_id})) return false;
+        if (!reid_ || cancelled_ || crops_finished_ || (active_crop_ && *active_crop_ == std::pair{camera, local_id}))
+            return false;
         const auto& channel = channels_[camera];
         const auto last = channel.last_sample.find(local_id);
         if (last != channel.last_sample.end() && timestamp - last->second < reid::sample_interval_ms) return false;
@@ -175,10 +205,7 @@ private:
             for (int i = 0; i < 2; ++i) {
                 const int camera = (next_crop_ + i) % 2;
                 auto& channel = channels_[camera];
-                while (!channel.crops.empty() && now - channel.crops.front().observation.timestamp_ms > reid::max_sample_age_ms) {
-                    channel.crops.pop_front();
-                    ++channel.stats.crop_expired;
-                }
+                expireCropsLocked(channel, now);
                 if (old_detection || now < next_crop_ms_ || channel.crops.empty()) continue;
                 auto crop = std::move(channel.crops.front());
                 channel.crops.pop_front();
@@ -189,8 +216,8 @@ private:
                 channel.last_sample[crop.observation.local_id] = crop.observation.timestamp_ms;
                 active_crop_ = {camera, crop.observation.local_id};
                 next_crop_ = (camera + 1) % 2;
-                // 两路裁剪共用一个 OSNet 派发间隔。
-                next_crop_ms_ = now + reid::batch_ms;
+                // 以实际派发时刻限频。两路共享此间隔，不改变单个目标的采样间隔或特征批次。
+                next_crop_ms_ = now + osnet_interval_ms_;
                 return Job(std::move(crop));
             }
         }
@@ -210,6 +237,7 @@ private:
     std::optional<std::pair<int, int>> active_crop_;
     int next_detection_ = 0, next_crop_ = 0;
     double next_crop_ms_ = 0;
+    const unsigned osnet_interval_ms_, osnet_queue_depth_;
     bool shared_, reid_, cancelled_ = false, crops_finished_ = false;
 };
 }  // namespace yolo::live

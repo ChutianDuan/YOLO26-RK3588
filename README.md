@@ -1,178 +1,210 @@
-# RK3588 工业视觉与 YOLO26 部署
+# VisionTrack · RK3588 双路检测与跨镜跟踪
 
-在 RK3588 上用 C++17 运行 YOLO26。工程提供 USB 摄像头检测、实时跟踪与防抖、本地图片和视频推理、最多四路视频并行处理，以及可选的 H.264 推流。仓库包含板端源码、配置和 RKNN 权重。模型转换在另一台 Linux 主机上用 RKNN-Toolkit2 2.5.0 完成，目标芯片为 `rk3588`。
+在 RK3588 上同时跑两路 YOLO26、两套 ByteTrack 和一套 OSNet。仓库包括板端 C++17 推理程序、12 份 RKNN 权重、模型开发工具、可复现实验和浏览器工作台。
 
-**单路实摄结果**　在 800×600、30 FPS 的 USB MJPEG 摄像头上，COCO640 INT8 使用两个独立 NPU Context，采集到解码采用单槽 FIFO，进程限定在四个 Cortex-A76 核上。三个 60 秒窗口内共采集 5,402 帧，每帧都完成了检测、跟踪校正和画面输出。采集到检测完成、采集到应用内画框完成的 P99 分别为 **70.41 ms 和 26.20 ms**，取三轮中位数。画面线程可以使用先前的跟踪快照，两个分支分别计时。
+[快速启动](#快速启动) · [无界面运行](#无界面运行) · [板端验收](handbook/validation.md) · [界面截图](handbook/validation.md#工作台验收) · [工程手册](handbook/README.md)
 
-## 环境与构建
+- [双路 YOLO26 + OSNet 的三核调度](#三核调度)　两路定速回放合计 **60.20 FPS**。Core 2 在行人特征提取间隙接手两路检测。
+- [MPP → RGA → NPU 的零拷贝路径](#零拷贝路径)　单路回放的 RKNN 输入提交 P50 从 CPU 上传的 6.549 ms 降至 FD 绑定的 **0.102 ms**。
+- [PTQ 量化对比](#ptq-量化对比)　交通模型混合量化的三核吞吐为 FP16 的 **3.93 倍**，在一个 BDD100K 片段上 mAP50 下降 **1.76 个百分点**。
 
-实测板卡为视美泰 Shimeta AIoT RK3588A V1.3，8 GB 内存，ARM64 Linux `6.6.89-kdev`，RKNPU 驱动 0.9.8。板端使用系统 GCC 14.2、CMake 3.31、Ninja 和 OpenCV 4.10。CMake 从 `/opt/rockchip/cmake` 导入 RKNN Runtime 2.5.0、librga 1.10.6 与 MPP，使用系统 FFmpeg 开发库和 nlohmann_json。环境检查还会核对已有的 `rk3588-infer` Python 环境与 `env/` 中的依赖锁。
+![VisionTrack 真实浏览器截图，文件视频跟踪、逐帧回放与目标详情](handbook/screenshots/video.png)
 
-在仓库根目录执行。脚本用系统工具链原生构建，并发为 4。产物位于 `yolo_run/build-rk3588/`。
+*BDD100K MOT 训练集的文件回放。检测框、轨迹和目标数量来自板端输出，底栏统计这次文件处理。*
+
+## 三核调度
+
+**两路输入共用三个 YOLO Context，OSNet 有独立的第四个 Context。** 默认使用 COCO 640 × 640 INT8 检测和 OSNet x0.25 FP16 行人特征。程序通过 `rknn_set_core_mask` 为每个 Context 指定一个 NPU 核。Core 2 的同一个 Worker 在两种模型间串行切换，任一路有就绪帧都可以利用空闲的检测能力。
+
+```mermaid
+flowchart LR
+    A["相机 A"] --> P["按时间戳配对<br/>两路独立 MPP 解码"]
+    B["相机 B"] --> P
+    P --> Q["每路 1 个最新待检帧<br/>轮询派发"]
+    Q --> C0["Core 0 · YOLO"]
+    Q --> C1["Core 1 · YOLO"]
+    Q --> C2["Core 2 · YOLO"]
+    C0 --> T["各路按序校正<br/>ByteTrack → 局部 ID"]
+    C1 --> T
+    C2 --> T
+    T --> R["同帧行人裁剪<br/>每路默认排队上限 8 份"]
+    R --> O["Core 2 · OSNet"]
+    O --> G["跨镜匹配 → 全局 ID"]
+```
+
+每路最多有 2 帧已派发且尚未校正。即使第 11 帧先于第 10 帧完成，ByteTrack 也会先处理第 10 帧。检测结果先发布，OSNet 后续按相机、帧和检测框编号补上全局身份。
+
+| 策略 | Core 0 | Core 1 | Core 2 |
+|---|---|---|---|
+| `shared` 共享 | A / B 检测 | A / B 检测 | A / B 检测与行人特征轮流执行 |
+| `dedicated` 独占 | A 检测 | B 检测 | 行人特征，关闭 ReID 时空闲 |
+
+共享模式下，Core 2 领取下一项任务时，若可派发的检测帧已等待 **33 ms**，优先做检测。两路 OSNet 共用最短派发间隔，默认 100 ms，可调 20–500 ms。该间隔独立于同一局部轨迹的 1 秒采样冷却和按源时间划分的 100 ms 关联批次。`osnet_queue_depth` 允许每路排队 1–8 份裁剪。裁剪的 500 ms 有效期从**源帧采集时刻**开始，等待派发和特征提取都占用这段时间。
+
+**为什么默认共享？** 在 RK3588A 上把同一段交通录像以约 30.1 FPS 分别送入两路 MPP。每项预热 2 秒、计量 10 秒，正反序各两轮。关闭预览和 Web 发布。下表为 4 轮中位数。双路进程 CPU 取计量窗口采样，检测 P99 从源帧时间戳计到检测完成。
+
+| 调度 | OSNet | 双路检测 FPS | 检测 P99（ms） | NPU 0 / 1 / 2 平均负载（%） | 进程 CPU |
+|---|---|---:|---:|---:|---:|
+| 共享 | 开 | **60.20** | **67.62** | 69.35 / 70.90 / 71.45 | 60.88% |
+| 独占 | 开 | 45.85 | 82.89 | 78.30 / 79.45 / 0.20 | 48.64% |
+| 共享 | 关 | 60.20 | 70.09 | 69.25 / 71.15 / 71.00 | 60.18% |
+| 独占 | 关 | 45.70 | 83.00 | 78.55 / 79.20 / 0.00 | 47.95% |
+
+启用 OSNet 时，共享模式让 Core 2 在提取特征的间隙做检测。四轮合计检了 **2,407 / 2,408 帧**，独占为 **1,833 / 2,408 帧**。共享模式的吞吐中位数高 31.3%，进程 CPU 高 12.24 个百分点。这里的负载来自设备采样，核分配另用[双路 SDK 调用探针](handbook/validation.md#双路-worker-与实际的-sdk-调用)核对。
+
+再把同一片段循环成每路 30 FPS，做一次[连续 10 分钟的实板回放](handbook/validation.md#连续十分钟回放)。共享模式下共检测 **35,935 / 36,000 帧**，合计 **59.89 FPS**，检测 P99 为 **73.94 ms**。计量窗口内 Core 0 / 1 / 2 分别完成 12,009 / 12,002 / 11,924 次检测。连同 10 秒预热，Core 2 还执行了 4,095 次 OSNet。
+
+检测帧覆盖率与身份质量需分开看。[密集行人回放](handbook/validation.md#为什么检测帧覆盖率高身份仍会缺失)中，一轮 2,420 帧全部执行了检测，5,174 个行人标注框却只有 1,484 个检测匹配，全局 IDF1 为 0.0993。**同源双路适合测调度与回归**，跨视角精度和实摄曝光同步还需要两台相机。
+
+[重构前后实测](handbook/validation.md#双路重测协议) · [16 次调度对照与 OSNet 队列实验](handbook/results/pipeline.md) · [复现命令](handbook/validation.md#重跑调度与输入提交)
+
+[查看实际派发时间线](handbook/screenshots/dispatch.png) · [调度器](yolo_run/npu/dual_scheduler.h) · [Worker 与 Context](yolo_run/npu/dual_npu.cpp) · [身份关联](yolo_run/tracking/person_reid.cpp) · [调度决策与取舍](yolo_run/deploy/DUAL_NPU_SCHEDULING.md)
+
+## 零拷贝路径
+
+**范围限定为 MJPEG 实摄到 YOLO 输入的应用层。** 压缩包、解码图和模型输入各有独立的 DMA-BUF。相邻设备共享同一阶段的分配，应用无需用 CPU 搬运整包或整帧。解码和色彩转换会产生新图。
+
+```mermaid
+flowchart LR
+    V["V4L2<br/>QBUF / DQBUF"] -->|"压缩包 FD"| M["MPP<br/>MJPEG 解码"]
+    M -->|"NV12 输出面"| R["RGA3<br/>缩放与颜色转换"]
+    R -->|"RGB 目标 FD"| N["RKNN<br/>YOLO26"]
+    N --> C["CPU<br/>后处理与跟踪"]
+```
+
+| 交接 | 如何避免复制与提前复用 |
+|---|---|
+| [V4L2 → MPP](yolo_run/camera/common/live_media.cpp) | 驱动写入压缩包池。出队后用另一个空闲槽重新排队，MPP 以 `EXT_DMA` 读原包。取回输出后核对输入包、输出帧、缓冲区和 PTS。 |
+| [MPP → RGA](yolo_run/image/image_processing.cpp) | MPP 解到外部 NV12 输出面。RGA 使用实际宽高步长和已导入的句柄，按 BT.601 全范围转 RGB，`IM_SYNC` 完成后才提交下游。 |
+| [RGA → NPU](yolo_run/model/yolo_engine.cpp) | 每个 YOLO Worker 按 RKNN 要求的布局和容量分配 RGB 目标。`rknn_create_mem_from_fd` 导入并缓存注册，`rknn_set_io_mem` 逐帧绑定。保留帧租约，等该次推理和后处理完成后复用。 |
+
+[板端链路测试](test/cpp/dma_chain_test.cpp)用一台 UVC 和本地回放各跑四次，每次 24 帧。后两轮在每组中直接核对了 **24 次 RGA 同步转换、1 次 RKNN 导入、24 次绑定、1 次释放**。直接路径未调用 `rknn_inputs_set`，同一 RGB 的 CPU 对照每组上传 28.125 MiB。回放每组检出 157 个框，实摄四组分别检出 0、12、0、0 个框。两条路径的类别、顺序、分数和坐标均通过[一致性校验](handbook/results/hardware.json)。
+
+**FD 绑定能省多少时间？** 在同一程序中切换输入提交方式，单路 MJPEG、2 个单核 Context、8 个解码面。每种设置预热 3 秒、测 20 秒，正反序各两轮。下表为 4 次运行的中位数。FPS 和延迟取计量窗口，单路进程 CPU 覆盖全程，含预热。
+
+| 输入 | 提交方式 | 提交 P50 / P95（ms） | 检测 P99（ms） | 进程 CPU | 实际检测 FPS |
+|---|---|---:|---:|---:|---:|
+| 交通回放 | FD 绑定 | 0.102 / 0.151 | 58.21 | 38.94% | 30.10 |
+| 交通回放 | CPU 上传 | 6.549 / 7.301 | 68.05 | 53.10% | 30.10 |
+| USB 实摄 | FD 绑定 | 0.097 / 0.151 | 57.87 | 31.89% | 30.02 |
+| USB 实摄 | CPU 上传 | 1.956 / 6.960 | 68.06 | 43.74% | 30.00 |
+
+输入提交不含模型执行。两种路径都跟上了约 30 FPS 的输入。CPU 上传的耗时波动较大，其中一次回放的检测 P99 为 54.93 ms，低于同组所有 FD 轮次。实摄画面随时间变化。[各轮分位数与复现方法](handbook/validation.md#重跑调度与输入提交)
+
+JPEG 格式检查、包尾清零、首次或几何变化时填充 114 仍有 CPU 访问。OSNet 裁剪、Web 发布、预览和文件输入另有转换或复制。测试不观测驱动和 RKNN Runtime 内部的数据搬运。详见[所有权与线程时序](handbook/architecture.md)。
+
+## PTQ 量化对比
+
+使用 **YOLO26s 交通 10 类、800 × 608** 对照已有 FP16、训练后 INT8 量化（PTQ）和混合量化权重。板端查询到 INT8 版两个输出张量均为 INT8，混合版两个输出均为 FP16。双路默认使用的 COCO 80 类检测器另有独立标签表和输出尺寸。
+
+![同一权重的 BDD 检测精度、三核模型吞吐和文件大小](handbook/results/ptq.svg)
+
+| 权重 | 文件大小 | mAP50 | mAP50–95 | F1 @ 0.25 | 模型 FPS 中位数（范围） |
+|---|---:|---:|---:|---:|---:|
+| [FP16](handbook/results/accuracy-yolo26s_800x608_fp16.json) | 21.20 MiB | 0.4883 | 0.2430 | 0.6054 | 13.275（12.80–14.60） |
+| [混合 INT8 / FP16](handbook/results/accuracy-rk_kl_divergence_hybrid_13.json) | 12.17 MiB | 0.4707 | 0.2323 | 0.5880 | 52.125（50.85–52.60） |
+| [INT8](handbook/results/accuracy-yolo26s_800x608_int8.json) | 11.62 MiB | 0.2827 | 0.0999 | 0.4063 | 61.475（60.60–62.30） |
+
+BDD100K MOT 训练集片段 `002d290d-90f2bab2`，1,210 帧逐帧推理，202 个标注时刻，4,400 个真值框。候选下限 0.001。BDD 标注协议含 8 类，mAP 对片段中有有效真值的 6 类求平均。F1 用 8 类合并计数，置信度 0.25、IoU 0.5。三份权重各自与重构前的检测数组逐帧对照，**变化均为 0 / 1,210 帧**。
+
+[模型吞吐](handbook/results/ptq.json)单独测量。三个单核 Context 并行处理预先准备好的同一张 RGB 图，计入输出与后处理，排除采集、解码和预处理。轮换权重顺序，预热 2 秒，每种权重测 6 × 20 秒。相机帧率和双路业务吞吐需要另测。
+
+在这组实验中，**混合量化**的吞吐中位数为 FP16 的 **3.93 倍**，文件缩小 42.62%，该片段的 mAP50 下降 1.76 个百分点。**INT8** 吞吐最高，mAP50 下降 20.56 个百分点。换数据集、重新校准或改变混合层配置后需重新评估。
+
+### 换成双路检测器后，哪种权重能找到更多行人？
+
+固定 **COCO 640 × 640 检测器 + OSNet FP16**，只替换检测权重。用上述 BDD100K 片段等比补边，先将单路 1,210 帧全部送检，再用同一份 MJPEG 清单做双路定速回放。共享调度，Web 最多发布 8 对/秒。每种权重各跑 6 次，表中双路列为中位数。行人置信度阈值 0.25，IoU 0.5。双路按全部 404 个标注时刻评分，跳过的帧计为空预测。
+
+| 检测权重 | 单路逐帧行人召回率 | 双路检测 FPS | 检测 P99（ms） | 双路行人召回率 | 局部 IDF1 | 全局 IDF1 |
+|---|---:|---:|---:|---:|---:|---:|
+| FP16 | 39.00% | 16.33 | 229.71 | 10.96% | 0.1121 | 0.0322 |
+| 混合 INT8 / FP16 | 28.76% | 60.21 | 67.26 | 28.76% | 0.2302 | 0.1100 |
+| INT8 | 28.68% | 60.21 | 65.69 | 28.68% | 0.2293 | 0.1066 |
+
+FP16 逐帧召回最高，定速时只检测了约 27% 的输入帧。双路漏掉的标注时刻中，逐帧对照原本能匹配的行人框中位数为 1,451 个。**在两种运行方式都送检的标注帧上，同一份权重给出的行人框与分数完全一致。** 这个片段中，两个量化版本都覆盖了全部标注时刻。全局 IDF1 只衡量同源回放的身份连续性。
+
+[18 次实测与 IDF1 范围](handbook/results/pipeline.md#双路-coco-检测器量化对照) · [按源帧拆分召回损失](handbook/validation.md#量化与缺帧各影响多少召回) · [逐次对齐结果](handbook/results/coverage.json)
+
+[训练与微调](handbook/models.md) · [量化和转换](model_lab/convert.py) · [模型清单与 SHA-256](configs/models/registry.json) · [精度与性能复现](handbook/validation.md#ptq-吞吐的独立重测)
+
+<details>
+<summary>用仓库附带的测量数据重建 PTQ 对比图</summary>
+
+在仓库根目录用 Python 3.11 或更高版本执行。该步骤只核对并重绘已发布数据，不调用 NPU。
+
+```bash
+out=$(mktemp -d)
+/usr/bin/python3 -B -m test.tools.ptq_report handbook/results/ptq.csv \
+  --accuracy handbook/results --output "$out/ptq.json" --plot "$out/ptq.svg"
+diff -u handbook/results/ptq.svg "$out/ptq.svg"
+```
+
+要在板上重测，先按下文构建，改用本地图片运行 `bash scripts/dev.sh lab batch ptq --input /data/road.jpg --repeat 2`。精度复现还需要原始视频和标注。
+
+</details>
+
+## 快速启动
+
+在装有项目 SDK 的 RK3588 ARM64 Linux 板上，从仓库根目录执行。使用系统 GCC、C++17、CMake、Ninja、OpenCV 4.10、FFmpeg，以及已安装的 RKNN Runtime 2.5.0、librga 1.10.6 和 MPP。脚本不会安装或升级系统依赖。详见[环境配置](环境配置.md)。
 
 ```bash
 bash scripts/dev.sh doctor
-bash scripts/dev.sh build
-./yolo_run/build-rk3588/camera_live --help
+bash scripts/dev.sh models verify
+bash scripts/dev.sh check
+bash scripts/dev.sh web --port 8765
 ```
 
-## 运行入口
+`check` 原生编译并运行随仓库分发的 CPU 测试。只构建可用 `build`。Web 服务在回环地址监听，交互终端会给出带临时令牌的链接。远程使用时先在浏览器所在电脑运行 `ssh -N -L 8765:127.0.0.1:8765 "$BOARD"`，然后打开板端提示的完整链接。链接应保密。
 
-| 程序 | 输入 | 默认模型与行为 |
-|---|---|---|
-| `yolo_run` | 本地图片或视频 | 交通 10 类，800×608 FP16。视频异步检测目标为 4 FPS，中间帧使用 LK 和 ByteTrack。 |
-| `camera_run` | USB YUYV，800×600，请求 15 FPS | 交通 INT8，V4L2 DMA-BUF 采集，单 Context 逐帧检测，可保存快照。 |
-| `camera_live` | USB MJPEG，800×600，请求 30 FPS；也支持 JPEG 序列回放 | 交通 INT8，MPP 解码，三个独立单核 Context，ByteTrack/Kalman 跟踪。防抖和本地预览默认开启，推流默认关闭。 |
-| `camera_multi_live` | 两台 USB MJPEG 摄像头或两路同步回放 | COCO640 INT8 双路检测，OSNet FP16 行人跨镜头关联。[启动与验收](yolo_run/deploy/DUAL_CAMERA.md) |
-| `yolo_multi` | 1～4 路本地视频 | 交通 INT8，三个单核 Worker 轮询各路就绪帧。各路独立跟踪、预测和输出。 |
+**只看已测数据**　打开“测试评估 → 实板对照”可切换三核调度、输入绑定、交通 PTQ 和双路 PTQ。图中保留各轮波动，展开可查运行编号。这份[归档报告](handbook/results/reference.json)随仓库提供，独立于当前设备的实验记录。
 
-以下命令从仓库根目录运行，使用系统动态库。每次运行用 `mktemp -d` 新建结果目录。摄像头默认按 USB 设备的持久名称打开；用 `v4l2-ctl --list-devices` 查看本机节点，必要时给摄像头命令加 `--device /dev/videoN`。
+1. 本机已有交通夹具且回放列表为空时，在**推理工作台**点“示例回放”可直接配置双路实验。也可以点“导入媒体”，选择自己的本地录像。先做单路检查，再导入第二段，选“双路交通回放”。短片将计量窗口设为 0，读到文件末尾。
+2. 在目标列表选一条轨迹，打开“历史轨迹”。`L` 表示本路跟踪号，`G` 表示本次运行分配的跨镜行人身份。点击“事件日志”回查交接候选、观测中断和重现。
+3. 在**测试评估**对比实验参数和各路分位数。在**服务监控 → 双路调度**选中某次任务，点击“回看帧对”定位画面。在单路 Trace 中逐帧检查线程、队列与缓冲区占用。
 
-**本地图片或视频**　将输入路径替换为自己的文件。视频输入对应的标注输出扩展名使用 `.avi`。
+全新检出不含现场录像、私有标注和旧实验目录。缺少默认素材的场景可直接换为自有输入。网页关闭后运行中的推理会继续，停止任务请用服务状态菜单或服务终端。
+
+## 无界面运行
+
+场景共用 `plan`、`run`、`batch`、`report`、`verify`、`compare`、`summarize`、`export`。长测用 [`intervals`](handbook/experiments.md#长测分段) 查看每分钟的检测帧率、P99 和资源变化。有预测事件和匹配标注时可使用 `evaluate`。纯模型基准只测吞吐和耗时。以下路径和设备变量按现场替换。运行记录独立写入 `runs/<run_id>/`，原生命令仍可[直接调用](handbook/native.md)。
 
 ```bash
-input=/path/to/image.jpg
-out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/yolo_run \
-  --input "$input" --output "$out/results.jsonl" --annotated "$out/marked.jpg"
+bash scripts/dev.sh lab list
+bash scripts/dev.sh lab run image --input /data/road.jpg --set annotated=true
+bash scripts/dev.sh lab run video --input /data/road.mp4
+bash scripts/dev.sh lab run multi-video --input /data/a.mp4 --input /data/b.mp4 --set duration_seconds=5
+
+# 将两路录像分别导入，读取导入结果的媒体 ID
+bash scripts/dev.sh media import /data/a.mp4 --frames 600
+bash scripts/dev.sh media import /data/b.mp4 --frames 600
+bash scripts/dev.sh media list
+bash scripts/dev.sh lab run dual-replay --clip "$CLIP_A" --clip "$CLIP_B" --set benchmark_seconds=0
+bash scripts/dev.sh lab batch dual-schedule --clip "$CLIP_A" --clip "$CLIP_B" --dry-run
+# 确认两路素材都覆盖预热与计量窗口后，去掉 --dry-run 执行，再用返回的 batch 编号统计
+bash scripts/dev.sh lab summarize "$BATCH_ID"
+
+# 两台独立 USB 设备，建议将 CAM_A 与 CAM_B 设为各自的 by-path 持久路径
+bash scripts/dev.sh lab run single-camera --input "$CAM_A" --set benchmark_seconds=10
+bash scripts/dev.sh lab run dual-camera --input "$CAM_A" --input "$CAM_B" \
+  --set warmup_seconds=10 --set benchmark_seconds=60 --set web_fps=8 --set reid=true
 ```
 
-**YUYV 逐帧检测**　采集 150 帧，保存检测记录和一张快照。
+实摄双路需要两台能独立输出 800 × 600 MJPEG 的摄像头。文件导入默认保留相对时间间隔并将首帧归零。已知起始偏差时可用 `--offset-ms`，时间戳有问题且已知固定帧率时才使用 `--fps`。双路最邻近时间戳匹配默认容差 20 ms，实际曝光同步需要另行测量。
 
-```bash
-out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_run \
-  --io dmabuf --max-frames 150 --output "$out/results.jsonl" --snapshot "$out/frame.png"
-```
+![双路回放中选中同一全局身份，画面与目标列表联动](handbook/screenshots/workbench.png)
 
-**MJPEG 实时检测与跟踪**　以下命令适用于无桌面的板卡。结束时 JSONL 的 `summary` 给出 `frame_count`、`inference_count`、`accepted_results` 和各阶段丢帧计数。
+*同一段交通录像进入两套独立解码与检测实例，适合检查画面联动和负载。两台相机的现场同步与跨视角识别仍需另验。*
 
-```bash
-out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live \
-  --preview off --max-frames 300 --output "$out/live.jsonl"
-```
+## 工程导航
 
-**四路本地视频**　可传入四个不同文件。以下示例把同一个文件独立解码四次，关闭预览与录像，运行 10 秒。整体统计写入 `channels/summary.json`，每路另有检测与画面记录。
+| 目录或入口 | 用途 |
+|---|---|
+| [scripts/dev.sh](scripts/dev.sh) · [env](env/) | 统一命令、系统工具链隔离、环境检查 |
+| [configs](configs/) · [edgevision](edgevision/) | 模型清单、场景、实验矩阵、媒体管理、标注评分、报告与本机服务 |
+| [yolo_run](yolo_run/README.md) | C++17 原生应用、硬件接口、跟踪、调度、采样与 Trace |
+| [model_lab](handbook/models.md) · [yolo_model_rknn](yolo_model_rknn/README.md) | 开发主机训练、微调、导出、量化、板端张量检查与 12 份 RKNN |
+| [visiontrack](visiontrack/) | 浏览器原生模块与 Canvas 工作台，无需 Node 服务或前端构建 |
+| [test](test/README.md) | Python 与原生测试、实板故障注入、浏览器联调、Trace、两版对照与证据导出 |
+| [handbook](handbook/README.md) · [学习路线](学习路线.md) | 操作指南、架构、实验协议、报告、截图与排障 |
 
-```bash
-clip=/path/to/video.mp4
-out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/yolo_multi \
-  --input "$clip" --input "$clip" --input "$clip" --input "$clip" \
-  --duration-seconds 10 --preview off --record off --output-dir "$out/channels"
-```
-
-### 模型、坐标与缓冲区
-
-交通模型使用 800×608 输入、10 类标签。COCO 双输出模型使用 640×640 输入、80 类标签。切换到 COCO 时传 `--config yolo_run/config/camera_coco640.yaml`，默认加载 FP16。再传 `--model yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn` 可换用 INT8。配置内的路径相对配置文件解析，命令行模型路径相对当前目录解析。各精度版本和输入输出接口见 [模型目录](yolo_model_rknn/README.md)。
-
-以 COCO 为例，RGA 将 800×600 的画布缩放为 640×480，上下各补 80 行，填充值为 114。RKNN 接收 RGB UINT8 NHWC，归一化已在模型中配置。C++ 根据 tensor 属性识别 `boxes[1,4,8400]` 和 `scores[1,80,8400]`，执行两阶段 TopK，最多保留 300 项，再将坐标映回画布。此引擎使用双输出权重，单输出 e2e 权重的接口不同。
-
-```text
-YUYV  → V4L2 DMA-BUF → RGA → RGB DMA-BUF → RKNN → 检测框
-MJPEG → V4L2 DMA-BUF → MPP 解码为 NV12 → 固定本帧防抖 ROI
-                                          ├→ RGA 转 RGB → RKNN → 跟踪校正
-                                          └→ RGA 转 BGR → 预测、画框、预览或编码
-```
-
-MJPEG 采集使用 4 个 V4L2 队列槽、8 块压缩输入 DMA-BUF。采集线程换入空闲缓冲后归还队列槽，MPP 继续读取已交给它的压缩包。解码后的 NV12 由检测与画面分支共享。RGA 同步写入各 Worker 自己的 RGB 分配，RKNN 导入该 RGB 的 FD，执行完成并释放帧租约后才能覆盖这块输入。CPU 通过 Cache Sync 访问映射内存。文件视频另有一次 BGR 上传，防抖小图分析、LK 和画框也会使用 CPU。
-
-防抖默认从原图选取 720×540 ROI，缩放回 800×600。检测框、预览和推流共用这张画布。JSONL 逐帧保存坐标域和 ROI；传 `--stabilize off` 可恢复完整视野。
-
-### 可选的局域网推流
-
-MPP 将画框后的图像编码为 H.264，程序封装 MPEG-TS 发往本机 UDP 12340。独立 FFmpeg 发布器复制码流给 MediaMTX。使用推流时可在板上执行 `sh yolo_run/deploy/install_mediamtx.sh` 将固定版本 v1.21.2 下载到项目目录。以下三组命令分别在仓库根目录的三个终端运行。
-
-```bash
-# 终端一：启动 MediaMTX，填写观看端可达的板端 IP
-read -r -p '板端局域网 IP：' board_ip
-MTX_WEBRTCADDITIONALHOSTS="$board_ip" ./tools/mediamtx/v1.21.2/mediamtx yolo_run/deploy/mediamtx.yml
-```
-
-```bash
-# 终端二：从本机 UDP 接收并发布
-/usr/bin/python3 yolo_run/deploy/publish_rtsp.py --input-port 12340 --url rtsp://127.0.0.1:8554/camera1
-```
-
-```bash
-# 终端三：启动摄像头与编码器
-out=$(mktemp -d)
-env -u LD_LIBRARY_PATH -u LD_PRELOAD ./yolo_run/build-rk3588/camera_live \
-  --preview off --stream on --output "$out/stream.jsonl"
-```
-
-浏览器地址为 `http://<板端IP>:8889/camera1`，RTSP 播放器地址为 `rtsp://<板端IP>:8554/camera1`。三个前台进程可分别用 Ctrl+C 结束。
-
-## 板端历史实测
-
-### 真实摄像头与 30 FPS 配置
-
-以下三组均使用 COCO640 INT8、NPU Core 0 和 1 各一个 Context、8 个解码 Surface，开启防抖，关闭预览与推流。每组运行三轮，每轮预热 10 秒、计量 60 秒。帧数为窗口合计，缺号来自 V4L2 sequence；延迟从采集计到各自分支完成，表中为各轮 P99 的中位数。
-
-| 压缩包队列与 CPU 调度 | 有效采集 | 真实检测 | 跟踪校正 | 画面输出 | 设备缺号 | 检测 P99 | 画面 P99 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 单槽替换，默认调度 | 5,403 | 5,358 | 5,358 | 5,358 | 0 | 111.34 ms | 66.22 ms |
-| 单槽 FIFO，默认调度 | 5,353 | 5,353 | 5,353 | 5,353 | 46 | 154.23 ms | 107.02 ms |
-| 单槽 FIFO，整个进程绑定 A76 | 5,402 | 5,402 | 5,402 | 5,402 | 0 | 70.41 ms | 26.20 ms |
-
-第一组有 45 个已采集的压缩包在解码前被替换。第二组处理了所有成功采集的帧，但设备序号出现了缺口。第三组三轮各处理 1,801、1,801、1,800 帧。下面用正式程序运行第三组配置，每轮单独保存业务 JSONL 和原始 Trace。
-
-```bash
-out=$(mktemp -d)
-for rep in 1 2 3; do
-  env -u LD_LIBRARY_PATH -u LD_PRELOAD taskset -c 4-7 ./yolo_run/build-rk3588/camera_live \
-    --config yolo_run/config/camera_coco640.yaml --model yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn \
-    --preview off --stream off --stabilize on --core-masks 1,2 \
-    --queue-policy latest --infer-depth 1 --surface-count 8 --packet-fifo on \
-    --warmup-seconds 10 --benchmark-seconds 60 \
-    --trace-dir "$out/trace-$rep" --output "$out/run-$rep.jsonl" || break
-done
-```
-
-### 同一输入下的精度类型、核数与队列
-
-COCO640 回放矩阵使用同一段 MJPEG 序列，24 个对照项分别按 30 FPS 和不限速两种方式回放，每项重复三次，共 144 轮。下表选取 60 秒计量窗口。帧数为三轮合计，FPS 与 P99 为三轮中位数。
-
-| 30 FPS 定速回放 | 真实检测 / 有效输入 | 画面输出 | 检测 FPS | 检测 P99 | 画面 P99 |
-|---|---:|---:|---:|---:|---:|
-| INT8，单 Context / Core 0 | 3,911 / 5,400 | 5,400 | 21.62 | 105.34 ms | 33.47 ms |
-| INT8，单 Context / 三核 mask 7 | 3,663 / 5,400 | 5,400 | 20.25 | 108.17 ms | 33.85 ms |
-| INT8，两个 Context / 各用一核 | 5,400 / 5,400 | 5,400 | 30.00 | 71.38 ms | 27.66 ms |
-| INT8，三个 Context / 各用一核 | 5,400 / 5,400 | 5,400 | 30.00 | 72.07 ms | 28.04 ms |
-| FP16，三个 Context / 各用一核 | 2,737 / 5,400 | 5,400 | 15.55 | 267.46 ms | 35.98 ms |
-
-| 不限速回放，COCO640 INT8 | 检测 FPS | 检测 P99 | 画面 P99 |
-|---|---:|---:|---:|
-| 单 Context / Core 0 | 21.88 | 246.11 ms | 151.67 ms |
-| 单 Context / 三核 mask 7 | 19.58 | 281.75 ms | 170.75 ms |
-| 两个 Context / 各用一核 | 37.18 | 151.20 ms | 102.56 ms |
-| 三个 Context / 各用一核 | 51.43 | 126.78 ms | 71.82 ms |
-
-在三个单核 Context、30 FPS 的 INT8 回放中，仅改变**解码之后的检测等待队列**，四组均完成逐帧检测。深度 1 和 4 的 FIFO 检测 P99 分别为 77.85 和 72.09 ms；深度 4 丢最旧帧为 74.91 ms，单槽保留最新帧为 76.32 ms。此处调节的是送入推理的帧。实摄表调节的是送往 MPP 解码器的压缩包。
-
-**十分钟连续回放**使用三个单核 Context。三个 600 秒定速窗口共 54,000 个有效输入，全部完成检测和画面输出。定速及不限速共六轮长测中，采样到的最低 NPU 频率为 1,000 MHz，SoC 峰值温度为 53.62 °C。
-
-### 四路文件与摄像头推流
-
-四路文件实测使用交通 INT8 800×608、软件解码、三个独立单核 Context，关闭预览和录像。下表每行对应一次板端运行。输出 FPS 包含跟踪预测和可能重复的源画面。
-
-| 四路负载 | 各路真实检测 FPS | 合计检测 FPS | 每路输出 FPS |
-|---|---|---:|---:|
-| 早期基线，600 秒 | 13.17 / 13.18 / 13.31 / 13.02 | 52.67 | 约 30.11 |
-| 原生 Kalman 预测版，10 秒 | 13.37 / 13.57 / 13.57 / 12.17 | 约 52.68 | 约 30.33 |
-| 原生预测版，120 秒，每路请求上限 8 FPS | 7.26 / 7.25 / 7.28 / 7.27 | 约 29.06 | 约 30.13 |
-
-另一组早期单路实摄使用交通 INT8、三 Context、MPP H.264 和 RTSP 发布，关闭预览，在防抖接入前计量 1,800 秒。输出、推理、编码各 53,988 帧，约 29.956 FPS。采集到编码完成的 P99 为 39 ms，设备序号有一次缺口。网络传输、播放器缓冲和屏幕呈现的延迟需在观看端另外测量。
-
-### 交通模型检测精度
-
-下面一组使用 BDD100K 的一条训练序列，1,210 个源帧中有 202 个标注时刻，按有普通真值的六类计算 101 点 AP。候选置信度下限为 0.001，忽略 crowd/distractor。模型为交通 10 类、800×608，数据限定于该片段。
-
-| 模型与预处理 | 六类 mAP50 | 六类 mAP50–95 |
-|---|---:|---:|
-| 主机 FP32，OpenCV | 48.58% | 24.48% |
-| 板端 FP16，RGA | 48.83% | 24.30% |
-| 板端 INT8，RGA | 28.27% | 9.99% |
-
-在这套输入与评测条件下，板端 FP16 与 INT8 的 mAP50 相差 20.56 个百分点。COCO640 回放测量的是吞吐、覆盖和延迟；其 80 类精度以及独立工业数据集上的表现仍待评测。
+所有测试共用 [test/](test/README.md) 与同一套 CMake 目标。`bash scripts/dev.sh test` 和 `check` 执行相同的 CPU 回归。`test/fixtures/` 放本机输入，`test/results/` 放验收数据，`runs/` 只存默认工作台和命令行发起的实验。请按[模型说明](handbook/models.md)和数据来源管理权重、录像、身份信息及发布范围。

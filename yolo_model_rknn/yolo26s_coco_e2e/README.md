@@ -1,8 +1,8 @@
 # YOLO26s COCO integrated RKNN interface
 
-Project integration status (2026-11-18): the current C++ `YoloEngine` requires two split outputs (`boxes` and `scores`) and does not accept the single `[1,300,6]` output below. These models are conversion artifacts, not a drop-in replacement for the deployed split-output model.
+Project integration status (2026-12-28). Select the dedicated decoder with [configs/models/coco_e2e.yaml](../../configs/models/coco_e2e.yaml) for an image, video or single camera. It validates `output0` FP16 `[1,300,6]` and applies the configured score thresholds and inverse letterbox transform. The default split configuration rejects this signature. All three variants passed the [board single-image check](../../handbook/results/coco-bus-20261228.json). See the [deployment and evaluation guide](../../handbook/models.md).
 
-Target: RK3588. Built with RKNN-Toolkit2 2.5.0 for matching RKNN Runtime 2.5.0. For the C++ application, use the [split-output COCO models](../yolo26s_coco/README.md).
+Target: RK3588. Built with RKNN-Toolkit2 2.5.0 for matching RKNN Runtime 2.5.0. The dual-camera application uses the [split-output COCO models](../yolo26s_coco/README.md).
 The e2e filenames distinguish these integrated models from the previous split-output models.
 
 Models: yolo26s_coco_e2e_fp16.rknn, yolo26s_coco_e2e_int8.rknn,
@@ -35,3 +35,7 @@ This is not a full COCO accuracy benchmark or board performance/compatibility ve
 INT8 denotes the quantized convolutional body. Decoding, scores, TopK and final
 output assembly retain FP16 to prevent coordinate/score shared-scale loss.
 The fp16_int8 variant additionally keeps the six terminal detection Conv heads FP16.
+
+Image paths in the [conversion report](yolo26s_coco_e2e_report.json) are relative to the original
+conversion project. The three simulator images belong to the COCO128 calibration set.
+See the [publication notes](../../handbook/models.md#历史-coco-转换记录与发布范围) for the path edits and evaluation limits.

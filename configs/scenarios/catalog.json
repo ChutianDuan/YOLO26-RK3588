@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "scenarios": [
+    {
+      "id": "dual-handoff", "kind": "dual-replay", "title": "双路交接夹具",
+      "description": "两段受控画面依次出现同一行人，另有一位干扰行人。用于检查事件关联，不能评定真实跨镜准确率。",
+      "inputs": [
+        "test/fixtures/handoff/a/manifest.jsonl",
+        "test/fixtures/handoff/b/manifest.jsonl"
+      ],
+      "params": {"benchmark_seconds": 0, "web_fps": 12}
+    },
+    {
+      "id": "dual-replay", "kind": "dual-replay", "title": "双路交通回放",
+      "description": "两个独立回放实例读取同一份交通录像，检查吞吐、输出一致性与时间戳配对。",
+      "inputs": [
+        "test/fixtures/traffic/manifest.jsonl",
+        "test/fixtures/traffic/manifest.jsonl"
+      ],
+      "params": {"web_fps": 8}
+    },
+    {
+      "id": "dual-camera", "kind": "dual-camera", "title": "双 USB 摄像头",
+      "description": "两台独立的 USB MJPEG 设备，按源时间戳配对，COCO 检测、ByteTrack 和行人 ReID。",
+      "inputs": [], "params": {"web_fps": 8}
+    },
+    {
+      "id": "single-replay", "kind": "single-replay", "title": "单路交通回放",
+      "description": "MJPEG 清单通过 MPP 解码，支持定速或不限速回放、Trace 和线程调度对比。",
+      "inputs": ["test/fixtures/traffic/manifest.jsonl"],
+      "params": {}
+    },
+    {
+      "id": "single-camera", "kind": "single-camera", "title": "单 USB 摄像头",
+      "description": "800 × 600 MJPEG 采集，独立检测、预测、画面输出和可选本机编码。",
+      "inputs": [], "params": {}
+    },
+    {
+      "id": "camera-yuyv", "kind": "camera-yuyv", "title": "YUYV 逐帧检测",
+      "description": "单 Context 读取 800 × 600 YUYV，统计出队与检测，支持保存首帧。",
+      "inputs": [], "params": {}
+    },
+    {
+      "id": "image", "kind": "image", "title": "图片检测",
+      "description": "单张原始交通帧，写入检测框和可选标注图片。",
+      "inputs": ["test/fixtures/traffic/0.jpg"],
+      "params": {}
+    },
+    {
+      "id": "video", "kind": "video", "title": "文件视频跟踪",
+      "description": "OpenCV 文件解码、YOLO、LK 和 ByteTrack。支持逐帧与异步稀疏检测。",
+      "inputs": ["test/rknn_video_compare_20261018_002d290d/video/002d290d-90f2bab2.mov"],
+      "params": {}
+    },
+    {
+      "id": "multi-video", "kind": "multi-video", "title": "多路文件并发",
+      "description": "四个独立文件解码实例竞争三个单核 Context。默认使用同一交通片段。",
+      "inputs": [
+        "test/rknn_video_compare_20261018_002d290d/video/002d290d-90f2bab2.mov",
+        "test/rknn_video_compare_20261018_002d290d/video/002d290d-90f2bab2.mov",
+        "test/rknn_video_compare_20261018_002d290d/video/002d290d-90f2bab2.mov",
+        "test/rknn_video_compare_20261018_002d290d/video/002d290d-90f2bab2.mov"
+      ],
+      "params": {}
+    },
+    {
+      "id": "model-bench", "kind": "model-bench", "title": "准备好输入的模型基准",
+      "description": "三个单核 Context 分别重复同一 RGB 输入，默认 COCO640 INT8，支持交通模型 PTQ 对照。含取输出和后处理，排除采集与预处理。",
+      "inputs": ["test/fixtures/traffic/0.jpg"],
+      "params": {"benchmark_seconds": 5}
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 #include "model/yolo_engine.h"
 #include "model/yolo_postprocess.h"
 #include "image/dma_buffer.h"
-#include "profiling/trace.h"
+#include "metrics/trace.h"
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -107,18 +107,20 @@ public:
         std::cerr << "RKNN runtime " << version.api_version << ", driver " << version.drv_version << '\n';
         rknn_input_output_num io{};
         check(rknn_query(context.value, RKNN_QUERY_IN_OUT_NUM, &io, sizeof(io)), "RKNN IO count");
-        if (io.n_input != 1 || io.n_output != 2)
-            throw std::runtime_error("expected 1 input and 2 YOLO26 outputs");
+        const uint32_t expected_outputs = c.output_interface == "e2e" ? 1 : 2;
+        if (io.n_input != 1 || io.n_output != expected_outputs)
+            throw std::runtime_error("expected 1 input and " + std::to_string(expected_outputs) +
+                                     " YOLO26 outputs for output_interface=" + c.output_interface);
         rknn_tensor_attr input{};
         check(rknn_query(context.value, RKNN_QUERY_INPUT_ATTR, &input, sizeof(input)),
               "RKNN input attribute");
-        attrs.resize(2);
+        attrs.resize(io.n_output);
         for (size_t i = 0; i < attrs.size(); ++i) {
             attrs[i].index = static_cast<uint32_t>(i);
             check(rknn_query(context.value, RKNN_QUERY_OUTPUT_ATTR, &attrs[i], sizeof(attrs[i])),
                   "RKNN output attribute");
         }
-        // 当前后处理只接受约定的 YOLO26 双输出，不能直接套用其他 YOLO 版本的 tensor。
+        // 显式配置选择后处理，模型签名不匹配时在分配输出缓冲前失败。
         validateModelLayout(input, attrs, c);
         check(rknn_query(context.value, RKNN_QUERY_NATIVE_INPUT_ATTR, &input_attr, sizeof(input_attr)),
               "RKNN native input attribute");
@@ -142,9 +144,9 @@ public:
         input_attr.h_stride = 0; // 当前协商的高度 stride 等于模型高度，API 中 0 表示默认高度。
         std::cerr << "input RGB UINT8 NHWC: stride=" << stride << "x" << c.input_height
                   << ", DMA capacity=" << layout.min_capacity << ", pass_through=0\n";
-        // 两个 FP32 输出缓冲一次分配、逐帧复用；want_float=1 由 Runtime 处理 FP16/INT8 转换。
-        buffers.resize(2);
-        outputs.resize(2);
+        // FP32 输出缓冲一次分配、逐帧复用。want_float=1 由 Runtime 处理 FP16/INT8 转换。
+        buffers.resize(io.n_output);
+        outputs.resize(io.n_output);
         for (size_t i = 0; i < attrs.size(); ++i) {
             buffers[i].resize(attrs[i].n_elems);
             outputs[i] = {};
@@ -153,11 +155,13 @@ public:
             outputs[i].is_prealloc = 1;
             outputs[i].buf = buffers[i].data();
             outputs[i].size = static_cast<uint32_t>(buffers[i].size() * sizeof(float));
-            if (attrs[i].dims[1] == 4 &&
-                (c.num_classes != 4 || std::strncmp(attrs[i].name, "boxes", sizeof(attrs[i].name)) == 0))
-                boxes_index = i;
-            else
-                scores_index = i;
+            if (c.output_interface == "split") {
+                if (attrs[i].dims[1] == 4 &&
+                    (c.num_classes != 4 || std::strncmp(attrs[i].name, "boxes", sizeof(attrs[i].name)) == 0))
+                    boxes_index = i;
+                else
+                    scores_index = i;
+            }
             std::cerr << "output " << i << ": [1," << attrs[i].dims[1] << "," << attrs[i].dims[2] << "] "
                       << get_type_string(attrs[i].type) << " zp=" << attrs[i].zp
                       << " scale=" << attrs[i].scale << '\n';
@@ -258,7 +262,8 @@ public:
             running.end();
             const auto ran = std::chrono::steady_clock::now();
             trace::Scope get(trace::OutputGet);
-            check(rknn_outputs_get(context.value, 2, outputs.data(), nullptr), "rknn_outputs_get");
+            check(rknn_outputs_get(context.value, static_cast<uint32_t>(outputs.size()), outputs.data(), nullptr),
+                  "rknn_outputs_get");
             get.end();
             const auto got = std::chrono::steady_clock::now();
             device_pending = false;
@@ -272,10 +277,13 @@ public:
             result.rknn_run_ms = std::chrono::duration<double, std::milli>(ran - bound).count();
             result.output_get_ms = std::chrono::duration<double, std::milli>(got - ran).count();
             const auto post = std::chrono::steady_clock::now();
-            // 输入模型的 boxes/scores 已由 Runtime 转为 FP32，后处理只做筛选和坐标恢复。
+            // Runtime 的 FP32 输出直接送入对应后处理，避免二次反量化。
             trace::Scope cpu(trace::Postprocess);
-            result.detections = decodeYolo26(buffers[boxes_index].data(), buffers[scores_index].data(),
-                                           attrs[boxes_index].dims[2], input, config, &postprocess_scratch);
+            if (config.output_interface == "e2e")
+                result.detections = decodeYolo26E2E(buffers.front(), input, config);
+            else
+                result.detections = decodeYolo26(buffers[boxes_index].data(), buffers[scores_index].data(),
+                                                attrs[boxes_index].dims[2], input, config, &postprocess_scratch);
             cpu.end();
             result.postprocess_ms = elapsed(post);
             NpuPerformance collected;
@@ -342,6 +350,7 @@ nlohmann::json YoloEngine::runtimeInfo() const {
                            {"scale", a.scale}});
     return {{"runtime", impl_->version.api_version},
             {"driver", impl_->version.drv_version},
+            {"output_interface", impl_->config.output_interface},
             {"input_format", "UINT8 NHWC RGB"},
             {"outputs", std::move(outputs)}};
 }

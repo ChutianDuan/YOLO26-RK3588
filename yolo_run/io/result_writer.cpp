@@ -10,8 +10,6 @@ namespace yolo {
 ResultWriter::ResultWriter(const AppConfig& c, const std::filesystem::path& jsonl,
     const std::filesystem::path& annotated, bool video, double fps)
     : config_(c), annotated_(annotated), video_(video), fps_(fps) {
-    jsonl_.exceptions(std::ios::badbit | std::ios::failbit);
-    jsonl_.open(jsonl);
     if (!annotated.empty()) {
         auto ext = annotated.extension().string();
         if (video && ext != ".avi") throw std::runtime_error("annotated video must use .avi (MJPG)");
@@ -19,6 +17,9 @@ ResultWriter::ResultWriter(const AppConfig& c, const std::filesystem::path& json
             throw std::runtime_error("annotated image must use .jpg, .jpeg or .png");
         if (video && (!std::isfinite(fps) || fps <= 0)) throw std::runtime_error("invalid annotation FPS");
     }
+    // Malformed annotation settings must not truncate an existing result.
+    jsonl_.exceptions(std::ios::badbit | std::ios::failbit);
+    jsonl_.open(jsonl);
 }
 void ResultWriter::frame(const cv::Mat& image, const FrameResult& r) {
     // 到这里框和轨迹都已处于原图坐标；序列化/画框不再做 letterbox 逆变换。
@@ -35,7 +36,11 @@ void ResultWriter::frame(const cv::Mat& image, const FrameResult& r) {
                         cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv::LINE_AA);
         };
         if (video_) {
-            for (const auto& t : r.tracks) draw(t.detection, t.track_id);
+            if (config_.video_tracking) {
+                for (const auto& t : r.tracks) draw(t.detection, t.track_id);
+            } else {
+                for (const auto& d : r.detections) draw(d, -1);
+            }
             if (!video_writer_.isOpened()) {
                 if (!video_writer_.open(annotated_.string(), cv::VideoWriter::fourcc('M','J','P','G'), fps_, drawing_.size()))
                     throw std::runtime_error("cannot create annotated video: " + annotated_.string());

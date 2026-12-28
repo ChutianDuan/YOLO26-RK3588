@@ -1,0 +1,45 @@
+{
+  "run_id": "20261228-084126-single-camera-b47a108032",
+  "trace_sha256": {
+    "config.json": "9eeed548d202e19a079230c7e08e463b81224cd55f279d2bc7211911f877ddd2",
+    "trace.bin": "76eee6d2f0360af720ee681dba8c0a7302f865b7de669d7022a02061b89cccae"
+  },
+  "binary_bytes": 60683880,
+  "index_bytes": 49133787,
+  "frames": 18304,
+  "events": 1264247,
+  "initial_seconds": 26.668729939992772,
+  "matched_full_scans": [
+    {
+      "frame_id": 1,
+      "spans": 27,
+      "terminal_ms": 46.663193,
+      "detection_ms": 46.566942,
+      "direct_seconds": 19.3570715340029
+    },
+    {
+      "frame_id": 9153,
+      "spans": 27,
+      "terminal_ms": 63.049429,
+      "detection_ms": 63.014137,
+      "direct_seconds": 20.820605532004265
+    },
+    {
+      "frame_id": 18304,
+      "spans": 27,
+      "terminal_ms": 68.846381,
+      "detection_ms": 68.817214,
+      "direct_seconds": 20.873974507994717
+    },
+    {
+      "frame_id": 16637,
+      "spans": 27,
+      "terminal_ms": 118.0337,
+      "detection_ms": 117.984117,
+      "direct_seconds": 20.335111716995016
+    }
+  ],
+  "indexed_requests": 101,
+  "indexed_p50_ms": 14.010018989210948,
+  "indexed_p95_ms": 14.646732015535235
+}

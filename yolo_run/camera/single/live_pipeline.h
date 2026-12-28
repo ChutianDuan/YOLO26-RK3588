@@ -25,7 +25,7 @@ struct LiveOptions {
          packet_fifo = false;
     // detect_fps=0 不主动限检测提交频率；预测超出最后匹配时间上限后隐藏轨迹。
     double detect_fps = 0, max_predict_ms = 500;
-
+    unsigned web_fps = 0;
 };
 // 回调在相应 Worker/输出/写入线程执行，捕获的共享状态必须自行保证线程安全。
 struct LiveCallbacks {

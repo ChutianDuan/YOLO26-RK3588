@@ -1,5 +1,6 @@
 #pragma once
 #include "camera/common/live_media.h"
+#include "image/reusable_slot.h"
 #include <functional>
 #include <vector>
 
@@ -14,7 +15,7 @@ public:
     std::optional<Nv12FrameView> acquire();
 private:
     struct Slot;
-    std::array<std::shared_ptr<Slot>, 3> slots_;
+    std::array<ReusableSlot<Slot>, 3> slots_;
 };
 struct H264Packet {
     std::vector<uint8_t> bytes;
@@ -30,6 +31,7 @@ public:
     MppH264Encoder(const MppH264Encoder&) = delete;
     MppH264Encoder& operator=(const MppH264Encoder&) = delete;
 private:
+    void close() noexcept;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

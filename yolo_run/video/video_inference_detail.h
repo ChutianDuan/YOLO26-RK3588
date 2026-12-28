@@ -12,6 +12,8 @@
 
 namespace yolo {
 using InferFunction = std::function<InferResult(const cv::Mat&, int64_t)>;
+std::vector<TrackedDetection> visibleVideoTracks(const std::vector<TrackedDetection>& tracks, cv::Size size);
+
 struct AsyncResult {
     int64_t frame_index = -1;
     InferResult result;

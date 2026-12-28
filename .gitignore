@@ -20,10 +20,17 @@ compile_commands.json
 __pycache__/
 *.py[cod]
 
-# Board-local documentation, tests and experiment artifacts
+# Test sources are versioned. Keep recordings, source archives and local results private.
 /docs/
-/test/
-/profiling/
+/test/fixtures/
+/test/results/
+/test/archive/
+/test/reports/
+/test/rknn_video_compare_*/
+/test/local/
+/runs/
+/media/
+/configs/calibration.local.json
 
 # Board-specific network provisioning and captures
 /tools/rk-access/

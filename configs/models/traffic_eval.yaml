@@ -1,0 +1,18 @@
+# Independent all-frame detection config. Override --model for INT8 or Hybrid.
+model_path: ../../yolo_model_rknn/yolo26s_800x608/yolo26s_800x608_fp16.rknn
+labels_path: ../../yolo_run/deploy/classes.json
+input_width: 800
+input_height: 608
+num_classes: 10
+conf_threshold: 0.001
+class_conf_thresholds: []
+preprocess: rga
+use_letterbox: true
+lk_preprocess: rga
+lk_scale: 1.0
+video_detect_fps: 0
+video_tracking: false
+video_model_async: false
+video_stride_mode: fixed
+opencv_threads: 2
+inference_timeout_ms: 1000

@@ -1,4 +1,6 @@
 #include "metrics/live_stats.h"
+#include "camera/common/capture_error.h"
+#include "camera/common/frame_sampler.h"
 #include "camera/single/live_pipeline.h"
 #include "camera/single/stream_output.h"
 #include "tracking/byte_tracker.h"
@@ -29,27 +31,13 @@ Json stabilizationJson(const StabilizationInfo& s) {
 } // namespace
 
 void LiveStats::Distribution::add(double ms) {
-    if (!std::isfinite(ms) || ms < 0) return;
     std::lock_guard<std::mutex> lock(mutex_);
-    ++(*bins_)[std::min<size_t>(4096, size_t(std::ceil(ms)))];
-    ++count_;
-    sum_ += ms;
-    maximum_ = std::max(maximum_, ms);
+    latency_.add(ms);
 }
 
 Json LiveStats::Distribution::json() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    auto percentile = [&](double p) {
-        uint64_t n = 0;
-        for (size_t i = 0; i < bins_->size(); ++i) {
-            n += (*bins_)[i];
-            if (n >= std::ceil(count_ * p)) return double(i);
-        }
-        return 0.0;
-    };
-    return {{"count", count_}, {"mean_ms", count_ ? sum_ / count_ : 0}, {"max_ms", maximum_},
-            {"p50_ms", count_ ? percentile(.5) : 0}, {"p95_ms", count_ ? percentile(.95) : 0},
-            {"p99_ms", count_ ? percentile(.99) : 0}, {"quantile_resolution_ms", 1}, {"overflow_bin_ms", 4096}};
+    return latency_.json();
 }
 
 Json LiveStats::Resources::sample() {
@@ -100,8 +88,10 @@ Json LiveStats::metadata(Json source, const AppConfig& config, const LiveOptions
                    {"schema_version", 2},
                    {"decoder", "mpp"},
                    {"npu_mode", options.npu_mode},
+                   {"core_masks", options.masks},
                    {"workers", workers},
                    {"preview", options.preview},
+                   {"web_fps", options.web_fps},
                    {"stream",
                     {{"enabled", options.stream},
                      {"port", options.stream_port},
@@ -118,11 +108,18 @@ Json LiveStats::metadata(Json source, const AppConfig& config, const LiveOptions
                      {"loss_policy", "smooth_recenter"},
                      {"transform", "view=(raw-roi_origin)*view_size/roi_size"}}},
                    {"max_predict_ms", options.max_predict_ms},
+                   {"warmup_seconds", options.warmup_seconds},
+                   {"benchmark_seconds", options.benchmark_seconds},
                    {"detect_fps", options.detect_fps},
+                   {"detect_rate_policy", options.detect_fps ? FrameSampler::source_policy : "unlimited"},
                    {"model", config.model_path},
                    {"model_width", config.input_width},
                    {"model_height", config.input_height},
+                   {"output_interface", config.output_interface},
+                   {"conf_threshold", config.conf_threshold},
+                   {"class_conf_thresholds", config.class_conf_thresholds},
                    {"num_classes", config.num_classes},
+                   {"labels", config.class_names},
                    {"labels_path", config.labels_path},
                    {"bbox_coordinates", options.stabilize ? "stabilized_800x600" : "source_800x600"},
                    {"padding",
@@ -142,13 +139,23 @@ Json LiveStats::metadata(Json source, const AppConfig& config, const LiveOptions
 
 double LiveStats::captured(double arrival_ms, const LiveOptions& options) {
     capture_last_ = arrival_ms;
-    if (!capture_origin_)
+    if (!capture_origin_) {
         capture_origin_ = arrival_ms;
+        if (options.benchmark_seconds)
+            capture_end_ms_.store(arrival_ms + 1000 * (options.warmup_seconds + options.benchmark_seconds));
+    }
     const double age = (arrival_ms - capture_origin_) / 1000;
     if (age >= options.warmup_seconds &&
         (!options.benchmark_seconds || age < options.warmup_seconds + options.benchmark_seconds))
         ++window_inputs_;
     return age;
+}
+
+bool LiveStats::captureDeadlineReached(double now_ms, bool live_camera) const {
+    const double end_ms = capture_end_ms_.load();
+    // 正常采集保留首张到达窗口外的边界帧。实摄给三次 1 秒 poll 超时
+    // 留出报告断流的机会，避免在窗口末端把真实设备故障降级为回放不足。
+    return end_ms > 0 && now_ms >= end_ms + (live_camera ? camera_grace_ms : 1000);
 }
 
 void LiveStats::decoded(double decode_ms) {
@@ -267,10 +274,11 @@ void LiveStats::finishTiming() {
 
 Json LiveStats::summary(const LiveOptions& options, const QueueStats& queues, Json source,
                          const StreamOutput* stream) const {
-    return {{"type", "summary"},
-            {"status", "completed"},
+    Json result = {{"type", "summary"},
+            {"status", capture_timed_out_ ? "partial" : "completed"},
             {"error", ""},
             {"npu_mode", options.npu_mode},
+            {"core_masks", options.masks},
             {"frame_count", output_count_},
             {"capture_origin_ms", capture_origin_},
             {"capture_last_ms", capture_last_},
@@ -319,5 +327,19 @@ Json LiveStats::summary(const LiveOptions& options, const QueueStats& queues, Js
               {"output_latency", output_latency_ms_.json()},
               {"correction_age", correction_age_ms_.json()},
               {"prediction", prediction_ms_.json()}}}};
+    if (capture_timed_out_) result["stop_reason"] = "capture_deadline";
+    return result;
+}
+
+void LiveStats::applyStop(Json& summary, const std::string& error, bool signal, bool preview_closed) {
+    // 关闭预览不等于录像 EOF。即使用户同时关闭窗口，仍需保留真实流水线故障。
+    if (!error.empty()) {
+        summary["status"] = "error";
+        summary["stop_reason"] = "error";
+        summary["error"] = error;
+    } else if (signal || preview_closed) {
+        summary["status"] = "interrupted";
+        summary["stop_reason"] = signal ? "signal" : "preview_closed";
+    }
 }
 } // namespace yolo::live

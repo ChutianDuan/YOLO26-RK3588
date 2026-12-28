@@ -22,7 +22,7 @@ find_package(OpenCV REQUIRED CONFIG COMPONENTS highgui
     PATHS /usr/lib/aarch64-linux-gnu/cmake/opencv4 NO_DEFAULT_PATH)
 option(YOLO_ENABLE_TRACE "Build single-camera binary trace support" ON)
 add_library(yolo_core
-    profiling/trace.cpp profiling/sampler.cpp
+    metrics/trace.cpp metrics/sampler.cpp
     metrics/resource_sampler.cpp metrics/file_result_stats.cpp
     config/app_config.cpp image/dma_buffer.cpp image/image_processing.cpp model/yolo_engine.cpp model/yolo_postprocess.cpp
     tracking/byte_tracker.cpp video/optical_flow_tracker.cpp video/frame_stabilizer.cpp
@@ -43,7 +43,8 @@ target_link_libraries(camera_run PRIVATE yolo_camera)
 target_compile_options(camera_run PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(camera_run PRIVATE YOLO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # MPP import is a shared image-buffer adapter, compiled only for MPP media users.
-add_library(yolo_live_media camera/common/live_media.cpp image/mpp_dma_buffer.cpp metrics/source_stats.cpp)
+add_library(yolo_live_media camera/common/live_media.cpp camera/common/web_frames.cpp
+    image/mpp_dma_buffer.cpp metrics/source_stats.cpp)
 target_link_libraries(yolo_live_media PUBLIC yolo_core Rockchip::MPP)
 target_compile_options(yolo_live_media PRIVATE -Wall -Wextra -Wpedantic)
 add_library(yolo_live camera/single/live_pipeline.cpp camera/single/live_cli.cpp metrics/live_stats.cpp)
@@ -70,9 +71,23 @@ target_link_libraries(camera_multi_live PRIVATE yolo_dual_live)
 target_compile_definitions(camera_multi_live PRIVATE YOLO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(camera_multi_live PRIVATE -Wall -Wextra -Wpedantic)
 
-add_library(yolo_multi_video video/multi_video.cpp video/multi_cli.cpp video/mjpeg_recorder.cpp metrics/multi_stats.cpp)
-target_link_libraries(yolo_multi_video PUBLIC yolo_core PRIVATE opencv_highgui PkgConfig::SYSTEM_AV)
+add_library(yolo_multi_video video/multi_video.cpp video/multi_cli.cpp video/h264_source.cpp video/mjpeg_recorder.cpp metrics/multi_stats.cpp)
+target_link_libraries(yolo_multi_video PUBLIC yolo_core PRIVATE opencv_highgui PkgConfig::SYSTEM_AV Rockchip::MPP)
 target_compile_options(yolo_multi_video PRIVATE -Wall -Wextra -Wpedantic)
 target_compile_definitions(yolo_multi_video PRIVATE YOLO_MULTI_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/config/video_multi.yaml")
 add_executable(yolo_multi video/multi_main.cpp)
 target_link_libraries(yolo_multi PRIVATE yolo_multi_video)
+
+# The prepared-input benchmark is also used by the headless experiment runner.
+add_executable(dual_inference_bench ../test/tools/dual_inference_bench.cpp)
+target_link_libraries(dual_inference_bench PRIVATE yolo_core)
+target_compile_options(dual_inference_bench PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(dual_inference_bench PRIVATE YOLO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    option(BUILD_TESTING "Build VisionTrack regression and hardware tests" OFF)
+    if(BUILD_TESTING)
+        enable_testing()
+        add_subdirectory(../test test)
+    endif()
+endif()

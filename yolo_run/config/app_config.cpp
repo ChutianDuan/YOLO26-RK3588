@@ -78,10 +78,19 @@ void validateConfig(const AppConfig& c) {
         throw std::runtime_error("video_stride_mode must be dynamic or fixed");
     if (!std::isfinite(c.video_detect_fps) || c.video_detect_fps < 0 || c.video_detect_fps > 10000)
         throw std::runtime_error("video_detect_fps must be in [0,10000]; 0 detects every frame");
+    if (!c.video_tracking && c.video_detect_fps != 0)
+        throw std::runtime_error("video_tracking=false requires video_detect_fps=0 for frame-aligned evaluation");
+    if (c.video_tracking && !c.video_flow && c.video_detect_fps != 0)
+        throw std::runtime_error("video_flow=false requires video_detect_fps=0 for frame-aligned tracking");
     if (c.opencv_threads < 1 || c.opencv_threads > 16 || c.inference_timeout_ms < 1 || c.inference_timeout_ms > 60000)
         throw std::runtime_error("invalid opencv_threads or inference_timeout_ms");
     if (c.class_names.size() != size_t(c.num_classes))
         throw std::runtime_error("labels must contain exactly num_classes entries");
+    if (c.output_interface != "split" && c.output_interface != "e2e")
+        throw std::runtime_error("output_interface must be split or e2e");
+    if (c.output_interface == "e2e" && (c.input_width != 640 || c.input_height != 640 ||
+        c.num_classes != 80 || c.class_names.front() != "person" || !c.use_letterbox))
+        throw std::runtime_error("e2e requires YOLO26 COCO 80 classes and letterboxed 640x640 input");
 }
 
 AppConfig loadAppConfig(const std::string& path) {
@@ -113,6 +122,9 @@ AppConfig loadAppConfig(const std::string& path) {
             else if (key == "lk_preprocess") c.lk_preprocess = value;
             else if (key == "lk_scale") c.lk_scale = number(value);
             else if (key == "video_detect_fps") c.video_detect_fps = number(value);
+            else if (key == "video_tracking") c.video_tracking = boolean(value);
+            else if (key == "video_flow") c.video_flow = boolean(value);
+            else if (key == "output_interface") c.output_interface = value;
             else if (key == "video_model_async") c.video_model_async = boolean(value);
             else if (key == "video_stride_mode") c.video_stride_mode = value;
             else if (key == "opencv_threads") c.opencv_threads = integer(value);

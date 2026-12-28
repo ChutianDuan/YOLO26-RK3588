@@ -1,0 +1,857 @@
+[
+  {
+    "bytes": 22081306,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 2457600,
+      "bytes_with_stride": 2457600,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 640,
+      "zp": 0
+    },
+    "model": "yolo26s_coco_fp16.rknn",
+    "native_input": {
+      "bytes": 2457600,
+      "bytes_with_stride": 2457600,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 640,
+      "zp": 0
+    },
+    "outputs": [
+      {
+        "bytes": 67200,
+        "bytes_with_stride": 67200,
+        "elements": 33600,
+        "format": "UNDEFINED",
+        "name": "boxes",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          4,
+          8400
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      },
+      {
+        "bytes": 1344000,
+        "bytes_with_stride": 1344000,
+        "elements": 672000,
+        "format": "UNDEFINED",
+        "name": "scores",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          80,
+          8400
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "386cb69125156bc20bd5ee9dff75f7de472dfbed280b9a1d0bce94374f7cca45",
+    "supported": true
+  },
+  {
+    "bytes": 12082689,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "model": "yolo26s_coco_int8.rknn",
+    "native_input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 33600,
+        "bytes_with_stride": 33600,
+        "elements": 33600,
+        "format": "UNDEFINED",
+        "name": "boxes",
+        "quantization": "AFFINE",
+        "scale": 3.285252094268799,
+        "shape": [
+          1,
+          4,
+          8400
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -96
+      },
+      {
+        "bytes": 672000,
+        "bytes_with_stride": 672000,
+        "elements": 672000,
+        "format": "UNDEFINED",
+        "name": "scores",
+        "quantization": "AFFINE",
+        "scale": 0.003861428238451481,
+        "shape": [
+          1,
+          80,
+          8400
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -128
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "db181a50accc740a4c4e9b7349e14d594042df259be2fc81e37e69ba01d17eed",
+    "supported": true
+  },
+  {
+    "bytes": 12142913,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "model": "yolo26s_coco_fp16_int8.rknn",
+    "native_input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 33600,
+        "bytes_with_stride": 33600,
+        "elements": 33600,
+        "format": "UNDEFINED",
+        "name": "boxes",
+        "quantization": "AFFINE",
+        "scale": 3.285252094268799,
+        "shape": [
+          1,
+          4,
+          8400
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -96
+      },
+      {
+        "bytes": 672000,
+        "bytes_with_stride": 672000,
+        "elements": 672000,
+        "format": "UNDEFINED",
+        "name": "scores",
+        "quantization": "AFFINE",
+        "scale": 0.003861428238451481,
+        "shape": [
+          1,
+          80,
+          8400
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -128
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "bc5ad1150397ccaf8a25132c7b59d1bb07c8539f2acc9cf4bf088877dbd05e11",
+    "supported": true
+  },
+  {
+    "bytes": 2643380,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 196608,
+      "bytes_with_stride": 196608,
+      "elements": 98304,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        256,
+        128,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 128,
+      "zp": 0
+    },
+    "model": "osnet_x0_25_fp16.rknn",
+    "native_input": {
+      "bytes": 196608,
+      "bytes_with_stride": 196608,
+      "elements": 98304,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        256,
+        128,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 128,
+      "zp": 0
+    },
+    "outputs": [
+      {
+        "bytes": 1024,
+        "bytes_with_stride": 1024,
+        "elements": 512,
+        "format": "UNDEFINED",
+        "name": "embedding",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          512
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "82853c9170e098b41a404e26f0ee3e0c476bed20aaa49bd1a6ba9b5399bf8055",
+    "supported": true
+  },
+  {
+    "bytes": 2517774,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 98304,
+      "bytes_with_stride": 98304,
+      "elements": 98304,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        256,
+        128,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 128,
+      "zp": -128
+    },
+    "model": "osnet_x0_25_int8.rknn",
+    "native_input": {
+      "bytes": 98304,
+      "bytes_with_stride": 98304,
+      "elements": 98304,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        256,
+        128,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 128,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 512,
+        "bytes_with_stride": 512,
+        "elements": 512,
+        "format": "UNDEFINED",
+        "name": "embedding",
+        "quantization": "AFFINE",
+        "scale": 0.0986676961183548,
+        "shape": [
+          1,
+          512
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -128
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "4c0bbe47d9220ddc912061bc76a7de964f2878f22fb82ff3601e6fb7b5f3284f",
+    "supported": true
+  },
+  {
+    "bytes": 2620545,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 98304,
+      "bytes_with_stride": 98304,
+      "elements": 98304,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        256,
+        128,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 128,
+      "zp": -128
+    },
+    "model": "osnet_x0_25_int8_fp16.rknn",
+    "native_input": {
+      "bytes": 98304,
+      "bytes_with_stride": 98304,
+      "elements": 98304,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        256,
+        128,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 128,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 1024,
+        "bytes_with_stride": 1024,
+        "elements": 512,
+        "format": "UNDEFINED",
+        "name": "embedding",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          512
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "c6f752e75cd21726e9fa076726c3a5c661fd7ade127f30aac84dbb515067bb5f",
+    "supported": true
+  },
+  {
+    "bytes": 22231194,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 2918400,
+      "bytes_with_stride": 2918400,
+      "elements": 1459200,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        608,
+        800,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 800,
+      "zp": 0
+    },
+    "model": "yolo26s_800x608_fp16.rknn",
+    "native_input": {
+      "bytes": 2918400,
+      "bytes_with_stride": 2918400,
+      "elements": 1459200,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        608,
+        800,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 800,
+      "zp": 0
+    },
+    "outputs": [
+      {
+        "bytes": 79800,
+        "bytes_with_stride": 79800,
+        "elements": 39900,
+        "format": "UNDEFINED",
+        "name": "boxes",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          4,
+          9975
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      },
+      {
+        "bytes": 199500,
+        "bytes_with_stride": 199500,
+        "elements": 99750,
+        "format": "UNDEFINED",
+        "name": "scores",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          10,
+          9975
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "f04b1c2818d1d6bc7f8f129780ce021dedf66e891c3ddb6cbb0273e3b9244187",
+    "supported": true
+  },
+  {
+    "bytes": 12179649,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 1459200,
+      "bytes_with_stride": 1459200,
+      "elements": 1459200,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        608,
+        800,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 800,
+      "zp": -128
+    },
+    "model": "yolo26s_800x608_int8.rknn",
+    "native_input": {
+      "bytes": 1459200,
+      "bytes_with_stride": 1459200,
+      "elements": 1459200,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        608,
+        800,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 800,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 39900,
+        "bytes_with_stride": 39900,
+        "elements": 39900,
+        "format": "UNDEFINED",
+        "name": "boxes",
+        "quantization": "AFFINE",
+        "scale": 3.7991058826446533,
+        "shape": [
+          1,
+          4,
+          9975
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -102
+      },
+      {
+        "bytes": 99750,
+        "bytes_with_stride": 99750,
+        "elements": 99750,
+        "format": "UNDEFINED",
+        "name": "scores",
+        "quantization": "AFFINE",
+        "scale": 0.003808478359133005,
+        "shape": [
+          1,
+          10,
+          9975
+        ],
+        "type": "INT8",
+        "width_stride": 0,
+        "zp": -128
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "519648ba11461706826f4200e9a4ff27f5e760fcc7e3b7494e11481e352a5303",
+    "supported": true
+  },
+  {
+    "bytes": 12756455,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 1459200,
+      "bytes_with_stride": 1459200,
+      "elements": 1459200,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        608,
+        800,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 800,
+      "zp": -128
+    },
+    "model": "rk_kl_divergence_hybrid_13.rknn",
+    "native_input": {
+      "bytes": 1459200,
+      "bytes_with_stride": 1459200,
+      "elements": 1459200,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        608,
+        800,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 800,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 79800,
+        "bytes_with_stride": 79800,
+        "elements": 39900,
+        "format": "UNDEFINED",
+        "name": "boxes",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          4,
+          9975
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      },
+      {
+        "bytes": 199500,
+        "bytes_with_stride": 199500,
+        "elements": 99750,
+        "format": "UNDEFINED",
+        "name": "scores",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          10,
+          9975
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "35ef2aeeaeeaa77f44ecd1383abfe1479a8f3686eac3606b732607142d230810",
+    "supported": true
+  },
+  {
+    "bytes": 22214004,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 2457600,
+      "bytes_with_stride": 2457600,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 640,
+      "zp": 0
+    },
+    "model": "yolo26s_coco_e2e_fp16.rknn",
+    "native_input": {
+      "bytes": 2457600,
+      "bytes_with_stride": 2457600,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 1.0,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "FP16",
+      "width_stride": 640,
+      "zp": 0
+    },
+    "outputs": [
+      {
+        "bytes": 3600,
+        "bytes_with_stride": 3600,
+        "elements": 1800,
+        "format": "UNDEFINED",
+        "name": "output0",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          300,
+          6
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "212d3e2f322e5d6f8ba3a386644882849056bdd5f18f8f3a3989796d1ccd5e6b",
+    "supported": true
+  },
+  {
+    "bytes": 12224961,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "model": "yolo26s_coco_e2e_int8.rknn",
+    "native_input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 3600,
+        "bytes_with_stride": 3600,
+        "elements": 1800,
+        "format": "UNDEFINED",
+        "name": "output0",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          300,
+          6
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "48888898144d2caffc9f6bd7bdd5153b36fd9981c7daf7b76131c135cd501466",
+    "supported": true
+  },
+  {
+    "bytes": 12261121,
+    "driver": "0.9.8",
+    "input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "model": "yolo26s_coco_e2e_fp16_int8.rknn",
+    "native_input": {
+      "bytes": 1228800,
+      "bytes_with_stride": 1228800,
+      "elements": 1228800,
+      "format": "NHWC",
+      "name": "images",
+      "quantization": "AFFINE",
+      "scale": 0.003921568859368563,
+      "shape": [
+        1,
+        640,
+        640,
+        3
+      ],
+      "type": "INT8",
+      "width_stride": 640,
+      "zp": -128
+    },
+    "outputs": [
+      {
+        "bytes": 3600,
+        "bytes_with_stride": 3600,
+        "elements": 1800,
+        "format": "UNDEFINED",
+        "name": "output0",
+        "quantization": "AFFINE",
+        "scale": 1.0,
+        "shape": [
+          1,
+          300,
+          6
+        ],
+        "type": "FP16",
+        "width_stride": 0,
+        "zp": 0
+      }
+    ],
+    "runtime": "2.5.0 (74ea630ce8@2026-09-30T09:41:17)",
+    "sha256": "720457f6428048c6f614300ab3d86ff31323175c456c39680bd99e818a6bb954",
+    "supported": true
+  }
+]

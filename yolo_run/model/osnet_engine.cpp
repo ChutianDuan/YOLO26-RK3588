@@ -1,9 +1,9 @@
 #include "model/osnet_engine.h"
+#include "model/tensor_validation.h"
 
 #include <cstring>
 #include <fstream>
 #include <iostream>
-#include <rknn_api.h>
 #include <stdexcept>
 
 namespace yolo::reid {
@@ -13,6 +13,22 @@ constexpr unsigned rgb_bytes = 128 * 256 * 3;
 void check(int rc, const char* operation) {
     if (rc != RKNN_SUCC) throw std::runtime_error(std::string("OSNet ") + operation + ": " + std::to_string(rc));
 }
+}
+
+void validateOsnetLayout(const rknn_tensor_attr& input, const rknn_tensor_attr& output) {
+    const bool nhwc = input.fmt == RKNN_TENSOR_NHWC && input.dims[1] == 256 && input.dims[2] == 128 && input.dims[3] == 3;
+    const bool nchw = input.fmt == RKNN_TENSOR_NCHW && input.dims[1] == 3 && input.dims[2] == 256 && input.dims[3] == 128;
+    if (input.n_dims != 4 || input.dims[0] != 1 || input.n_elems != rgb_bytes || (!nhwc && !nchw))
+        throw std::runtime_error("OSNet tensor must represent one 128x256 RGB crop");
+    unsigned feature_axes = 0;
+    for (uint32_t i = 0; i < output.n_dims && i < RKNN_MAX_DIMS; ++i) {
+        if (output.dims[i] == 512) ++feature_axes;
+        else if (output.dims[i] != 1) throw std::runtime_error("unexpected OSNet output dimensions");
+    }
+    if (output.n_dims > RKNN_MAX_DIMS || output.n_elems != 512 || feature_axes != 1)
+        throw std::runtime_error("OSNet requires one 512-element embedding");
+    validateQuantization(input);
+    validateQuantization(output);
 }
 
 class OsnetEngine::Impl {
@@ -51,21 +67,11 @@ public:
         rknn_tensor_attr input{}, output{};
         check(rknn_query(context, RKNN_QUERY_INPUT_ATTR, &input, sizeof(input)), "query input");
         check(rknn_query(context, RKNN_QUERY_OUTPUT_ATTR, &output, sizeof(output)), "query output");
-        const bool nhwc = input.fmt == RKNN_TENSOR_NHWC && input.dims[1] == 256 && input.dims[2] == 128 && input.dims[3] == 3;
-        const bool nchw = input.fmt == RKNN_TENSOR_NCHW && input.dims[1] == 3 && input.dims[2] == 256 && input.dims[3] == 128;
-        if (input.n_dims != 4 || input.dims[0] != 1 || input.n_elems != rgb_bytes || (!nhwc && !nchw))
-            throw std::runtime_error("OSNet tensor must represent one 128x256 RGB crop");
-        unsigned feature_axes = 0;
-        for (uint32_t i = 0; i < output.n_dims && i < RKNN_MAX_DIMS; ++i) {
-            if (output.dims[i] == 512) ++feature_axes;
-            else if (output.dims[i] != 1) throw std::runtime_error("unexpected OSNet output dimensions");
-        }
-        if (output.n_dims > RKNN_MAX_DIMS || output.n_elems != 512 || feature_axes != 1 ||
-            (output.type != RKNN_TENSOR_FLOAT16 && output.type != RKNN_TENSOR_FLOAT32))
-            throw std::runtime_error("OSNet FP16 requires one floating-point 512-element embedding");
+        validateOsnetLayout(input, output);
     }
 
     std::optional<Embedding> infer(const std::shared_ptr<cv::Mat>& rgb) {
+        if (active_crop) throw std::runtime_error("OSNet context unusable after a failed hardware call");
         if (!rgb || rgb->cols != 128 || rgb->rows != 256 || rgb->type() != CV_8UC3 || !rgb->isContinuous())
             throw std::runtime_error("invalid OSNet RGB crop");
         active_crop = rgb;
@@ -81,6 +87,8 @@ public:
         pending = true;
         check(rknn_run(context, &run), "rknn_run");
         rknn_output output{};
+        // Runtime also converts the INT8 variant. Applying scale/zp again would
+        // corrupt the cosine similarity between embeddings.
         output.want_float = 1;
         check(rknn_outputs_get(context, 1, &output, nullptr), "rknn_outputs_get");
         pending = false;

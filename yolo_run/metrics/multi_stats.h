@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <vector>
 #include <nlohmann/json.hpp>
+#include "metrics/latency_histogram.h"
 
 namespace yolo {
 struct AppConfig;
@@ -26,31 +27,28 @@ using Steady = std::chrono::steady_clock;
 inline double nowMs() {
     return std::chrono::duration<double, std::milli>(Steady::now().time_since_epoch()).count();
 }
-// Bounded 1-ms histogram. Samples >=4096 ms share an explicitly reported overflow bin.
+// 1 ms 向上取整。旧格式的 4096 ms 是溢出桶标记，不能当作观测值。
 class Distribution {
 public:
     void add(double ms) {
         if (!std::isfinite(ms) || ms < 0) return;
         std::lock_guard<std::mutex> lock(mutex_);
-        ++bins_[std::min<size_t>(4096, size_t(std::ceil(ms)))]; ++count_;
-        sum_ += ms; maximum_ = std::max(maximum_, ms);
+        latency_.add(ms);
+        ++count_;
+        sum_ += ms;
+        maximum_ = std::max(maximum_, ms);
     }
     Json json() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        auto quantile = [&](double p) {
-            uint64_t n = 0;
-            for (size_t i = 0; i < bins_.size(); ++i) {
-                n += bins_[i]; if (n >= std::ceil(count_ * p)) return double(i);
-            }
-            return 0.0;
-        };
-        return {{"count", count_}, {"mean_ms", count_ ? sum_ / count_ : 0}, {"max_ms", maximum_},
-            {"p50_ms", count_ ? quantile(.5) : 0}, {"p95_ms", count_ ? quantile(.95) : 0},
-            {"p99_ms", count_ ? quantile(.99) : 0}, {"quantile_resolution_ms", 1}, {"overflow_bin_ms", 4096}};
+        auto result = latency_.timing();
+        result["mean_ms"] = count_ ? sum_ / count_ : 0;
+        result["max_ms"] = maximum_;
+        result["overflow_bin_ms"] = 4096;
+        return result;
     }
 private:
     mutable std::mutex mutex_;
-    std::array<uint64_t, 4097> bins_{};
+    MillisecondHistogram<4095> latency_;
     uint64_t count_ = 0;
     double sum_ = 0, maximum_ = 0;
 };
@@ -110,6 +108,7 @@ struct ChannelInfo {
     const std::filesystem::path& path;
     int width, height;
     double fps, expected_frames;
+    size_t rotation_slots = 0;
 };
 
 struct QueueStats {
@@ -130,10 +129,15 @@ struct ChannelStats {
     std::atomic<uint64_t> output_frames{0}, recorded{0}, repeated{0}, event_dropped{0}, stale_results{0}, output_skipped{0};
     std::atomic<uint64_t> rate_skipped{0}, prediction_frames{0}, correction_frames{0}, predicted_boxes{0}, lost_boxes{0};
     std::array<std::atomic<uint64_t>, 3> cores{};
+    std::atomic<bool> frame_count_mismatch{false};
     Distribution decode_ms, queue_ms, preprocess_ms, infer_ms, postprocess_ms, result_ms, output_ms, age_ms, record_ms;
     Distribution tracking_ms, detection_age_ms;
     size_t event_peak = 0;
 
+    // 已 grab 的帧包括因播放落后跳过发布的帧。只在自然 EOF 调用。
+    void reachedEof(double advertised_frames) {
+        frame_count_mismatch = advertised_frames > 0 && grabbed.load() != advertised_frames;
+    }
     Json summary(const ChannelInfo& channel, const QueueStats& queue, const ChannelStatus& status, double seconds) const;
     Json outputEnd(size_t channel) const;
 };
