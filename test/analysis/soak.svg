@@ -1,0 +1,234 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1256 806" role="img">
+<title>YOLO26s COCO640 INT8 · 每分钟检测与温度</title>
+<desc>单路相机按帧到达时间计量。双路回放按源时间戳计量，两路检测数相加，延迟样本合并。</desc>
+<rect width="1256" height="806" fill="#f3f7f9"/>
+<g font-family="Arial,Noto Sans CJK SC,Microsoft YaHei,sans-serif" font-size="15" fill="#182f3c">
+<text x="30" y="40" font-size="26" font-weight="bold">600 秒连续检测 · 每分钟趋势</text>
+<text x="1226" y="40" text-anchor="end" font-size="19">YOLO26s · COCO640 INT8</text>
+<text x="30" y="70" font-size="17">预热 10 秒后，每 60 秒统计一次。两次实验的输入、路数和计时起点不同，请分别读图。</text>
+<g transform="translate(48 0)">
+<rect x="-20" y="92" width="590" height="658" rx="14" fill="white" stroke="#ccdbe0"/>
+<text y="127" font-size="22" fill="#00776f" font-weight="bold">单路相机实采</text>
+<text x="552" y="127" text-anchor="end">有效 18,003 帧 · 检测覆盖率 100.00%</text>
+<text y="154" font-size="16">帧到达时间（arrival） → 检测完成</text>
+<text y="188" fill="#526975">分钟</text>
+<text x="84" y="188" fill="#526975" text-anchor="middle">1</text>
+<text x="133" y="188" fill="#526975" text-anchor="middle">2</text>
+<text x="182" y="188" fill="#526975" text-anchor="middle">3</text>
+<text x="231" y="188" fill="#526975" text-anchor="middle">4</text>
+<text x="280" y="188" fill="#526975" text-anchor="middle">5</text>
+<text x="329" y="188" fill="#526975" text-anchor="middle">6</text>
+<text x="378" y="188" fill="#526975" text-anchor="middle">7</text>
+<text x="427" y="188" fill="#526975" text-anchor="middle">8</text>
+<text x="476" y="188" fill="#526975" text-anchor="middle">9</text>
+<text x="525" y="188" fill="#526975" text-anchor="middle">10</text>
+<g transform="translate(0 222)">
+<text font-size="17" font-weight="bold">单路检测 FPS</text>
+<text x="552" text-anchor="end" fill="#00776f">共 18,003 帧 · 30.005 FPS</text>
+<path d="M60 24H552" stroke="#d9e3e8"/>
+<text x="47" y="29" fill="#526975" text-anchor="end">30.1</text>
+<path d="M60 65H552" stroke="#d9e3e8"/>
+<text x="47" y="70" fill="#526975" text-anchor="end">30</text>
+<path d="M60 106H552" stroke="#d9e3e8"/>
+<text x="47" y="111" fill="#526975" text-anchor="end">29.9</text>
+<polyline points="84,58.17 133,65.00 182,65.00 231,58.17 280,65.00 329,65.00 378,58.17 427,65.00 476,65.00 525,65.00" stroke="#00776f" stroke-width="2.5" fill="none"/>
+<circle cx="84" cy="58.17" r="4.5" fill="#00776f" stroke="white" data-value="30.016666666666666"><title>第 1 分钟 · 单路检测 FPS · 30.016666666666666</title></circle>
+<text x="84" y="132" text-anchor="middle">30.02</text>
+<circle cx="133" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 2 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="133" y="132" text-anchor="middle">30.00</text>
+<circle cx="182" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 3 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="182" y="132" text-anchor="middle">30.00</text>
+<circle cx="231" cy="58.17" r="4.5" fill="#00776f" stroke="white" data-value="30.016666666666666"><title>第 4 分钟 · 单路检测 FPS · 30.016666666666666</title></circle>
+<text x="231" y="132" text-anchor="middle">30.02</text>
+<circle cx="280" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 5 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="280" y="132" text-anchor="middle">30.00</text>
+<circle cx="329" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 6 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="329" y="132" text-anchor="middle">30.00</text>
+<circle cx="378" cy="58.17" r="4.5" fill="#00776f" stroke="white" data-value="30.016666666666666"><title>第 7 分钟 · 单路检测 FPS · 30.016666666666666</title></circle>
+<text x="378" y="132" text-anchor="middle">30.02</text>
+<circle cx="427" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 8 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="427" y="132" text-anchor="middle">30.00</text>
+<circle cx="476" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 9 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="476" y="132" text-anchor="middle">30.00</text>
+<circle cx="525" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="30.0"><title>第 10 分钟 · 单路检测 FPS · 30.0</title></circle>
+<text x="525" y="132" text-anchor="middle">30.00</text>
+</g>
+<g transform="translate(0 390)">
+<text font-size="17" font-weight="bold">单路检测 P99（ms）</text>
+<text x="552" text-anchor="end" fill="#00776f">整段 P99  67.52 ms</text>
+<path d="M60 24H552" stroke="#d9e3e8"/>
+<text x="47" y="29" fill="#526975" text-anchor="end">72</text>
+<path d="M60 65H552" stroke="#d9e3e8"/>
+<text x="47" y="70" fill="#526975" text-anchor="end">68</text>
+<path d="M60 106H552" stroke="#d9e3e8"/>
+<text x="47" y="111" fill="#526975" text-anchor="end">64</text>
+<polyline points="84,70.16 133,89.38 182,82.77 231,90.07 280,73.86 329,77.68 378,89.47 427,65.19 476,75.57 525,29.70" stroke="#00776f" stroke-width="2.5" fill="none"/>
+<circle cx="84" cy="70.16" r="4.5" fill="#00776f" stroke="white" data-value="67.49650201201439"><title>第 1 分钟 · 单路检测 P99（ms） · 67.49650201201439</title></circle>
+<text x="84" y="132" text-anchor="middle">67.50</text>
+<circle cx="133" cy="89.38" r="4.5" fill="#00776f" stroke="white" data-value="65.6216549873352"><title>第 2 分钟 · 单路检测 P99（ms） · 65.6216549873352</title></circle>
+<text x="133" y="132" text-anchor="middle">65.62</text>
+<circle cx="182" cy="82.77" r="4.5" fill="#00776f" stroke="white" data-value="66.2668260037899"><title>第 3 分钟 · 单路检测 P99（ms） · 66.2668260037899</title></circle>
+<text x="182" y="132" text-anchor="middle">66.27</text>
+<circle cx="231" cy="90.07" r="4.5" fill="#00776f" stroke="white" data-value="65.55369600653648"><title>第 4 分钟 · 单路检测 P99（ms） · 65.55369600653648</title></circle>
+<text x="231" y="132" text-anchor="middle">65.55</text>
+<circle cx="280" cy="73.86" r="4.5" fill="#00776f" stroke="white" data-value="67.13541501760483"><title>第 5 分钟 · 单路检测 P99（ms） · 67.13541501760483</title></circle>
+<text x="280" y="132" text-anchor="middle">67.14</text>
+<circle cx="329" cy="77.68" r="4.5" fill="#00776f" stroke="white" data-value="66.76266297698021"><title>第 6 分钟 · 单路检测 P99（ms） · 66.76266297698021</title></circle>
+<text x="329" y="132" text-anchor="middle">66.76</text>
+<circle cx="378" cy="89.47" r="4.5" fill="#00776f" stroke="white" data-value="65.61290499567986"><title>第 7 分钟 · 单路检测 P99（ms） · 65.61290499567986</title></circle>
+<text x="378" y="132" text-anchor="middle">65.61</text>
+<circle cx="427" cy="65.19" r="4.5" fill="#00776f" stroke="white" data-value="67.98099899291992"><title>第 8 分钟 · 单路检测 P99（ms） · 67.98099899291992</title></circle>
+<text x="427" y="132" text-anchor="middle">67.98</text>
+<circle cx="476" cy="75.57" r="4.5" fill="#00776f" stroke="white" data-value="66.96832498908043"><title>第 9 分钟 · 单路检测 P99（ms） · 66.96832498908043</title></circle>
+<text x="476" y="132" text-anchor="middle">66.97</text>
+<circle cx="525" cy="29.70" r="4.5" fill="#00776f" stroke="white" data-value="71.44369101524353"><title>第 10 分钟 · 单路检测 P99（ms） · 71.44369101524353</title></circle>
+<text x="525" y="132" text-anchor="middle">71.44</text>
+</g>
+<g transform="translate(0 558)">
+<text font-size="17" font-weight="bold">SoC 温度峰值（°C）</text>
+<text x="552" text-anchor="end" fill="#00776f">共 599 次采样 · 最高 50.85 °C</text>
+<path d="M60 24H552" stroke="#d9e3e8"/>
+<text x="47" y="29" fill="#526975" text-anchor="end">52</text>
+<path d="M60 65H552" stroke="#d9e3e8"/>
+<text x="47" y="70" fill="#526975" text-anchor="end">49</text>
+<path d="M60 106H552" stroke="#d9e3e8"/>
+<text x="47" y="111" fill="#526975" text-anchor="end">46</text>
+<polyline points="84,39.77 133,65.00 182,65.00 231,65.00 280,65.00 329,77.63 378,77.63 427,77.63 476,77.63 525,77.63" stroke="#00776f" stroke-width="2.5" fill="none"/>
+<circle cx="84" cy="39.77" r="4.5" fill="#00776f" stroke="white" data-value="50.846"><title>第 1 分钟 · SoC 温度峰值（°C） · 50.846</title></circle>
+<text x="84" y="132" text-anchor="middle">50.85</text>
+<circle cx="133" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="49.0"><title>第 2 分钟 · SoC 温度峰值（°C） · 49.0</title></circle>
+<text x="133" y="132" text-anchor="middle">49.00</text>
+<circle cx="182" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="49.0"><title>第 3 分钟 · SoC 温度峰值（°C） · 49.0</title></circle>
+<text x="182" y="132" text-anchor="middle">49.00</text>
+<circle cx="231" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="49.0"><title>第 4 分钟 · SoC 温度峰值（°C） · 49.0</title></circle>
+<text x="231" y="132" text-anchor="middle">49.00</text>
+<circle cx="280" cy="65.00" r="4.5" fill="#00776f" stroke="white" data-value="49.0"><title>第 5 分钟 · SoC 温度峰值（°C） · 49.0</title></circle>
+<text x="280" y="132" text-anchor="middle">49.00</text>
+<circle cx="329" cy="77.63" r="4.5" fill="#00776f" stroke="white" data-value="48.076"><title>第 6 分钟 · SoC 温度峰值（°C） · 48.076</title></circle>
+<text x="329" y="132" text-anchor="middle">48.08</text>
+<circle cx="378" cy="77.63" r="4.5" fill="#00776f" stroke="white" data-value="48.076"><title>第 7 分钟 · SoC 温度峰值（°C） · 48.076</title></circle>
+<text x="378" y="132" text-anchor="middle">48.08</text>
+<circle cx="427" cy="77.63" r="4.5" fill="#00776f" stroke="white" data-value="48.076"><title>第 8 分钟 · SoC 温度峰值（°C） · 48.076</title></circle>
+<text x="427" y="132" text-anchor="middle">48.08</text>
+<circle cx="476" cy="77.63" r="4.5" fill="#00776f" stroke="white" data-value="48.076"><title>第 9 分钟 · SoC 温度峰值（°C） · 48.076</title></circle>
+<text x="476" y="132" text-anchor="middle">48.08</text>
+<circle cx="525" cy="77.63" r="4.5" fill="#00776f" stroke="white" data-value="48.076"><title>第 10 分钟 · SoC 温度峰值（°C） · 48.076</title></circle>
+<text x="525" y="132" text-anchor="middle">48.08</text>
+</g>
+<path d="M0 707H552" stroke="#d9e3e8"/>
+<text y="733" fill="#526975" font-family="monospace">20261228-084126-single-camera-b47a108032</text>
+</g>
+<g transform="translate(658 0)">
+<rect x="-20" y="92" width="590" height="658" rx="14" fill="white" stroke="#ccdbe0"/>
+<text y="127" font-size="22" fill="#3459a3" font-weight="bold">双路同源回放</text>
+<text x="552" y="127" text-anchor="end">有效 36,000 帧 · 检测覆盖率 99.82%</text>
+<text y="154" font-size="16">源时间戳（source_timestamp） → 检测完成</text>
+<text y="188" fill="#526975">分钟</text>
+<text x="84" y="188" fill="#526975" text-anchor="middle">1</text>
+<text x="133" y="188" fill="#526975" text-anchor="middle">2</text>
+<text x="182" y="188" fill="#526975" text-anchor="middle">3</text>
+<text x="231" y="188" fill="#526975" text-anchor="middle">4</text>
+<text x="280" y="188" fill="#526975" text-anchor="middle">5</text>
+<text x="329" y="188" fill="#526975" text-anchor="middle">6</text>
+<text x="378" y="188" fill="#526975" text-anchor="middle">7</text>
+<text x="427" y="188" fill="#526975" text-anchor="middle">8</text>
+<text x="476" y="188" fill="#526975" text-anchor="middle">9</text>
+<text x="525" y="188" fill="#526975" text-anchor="middle">10</text>
+<g transform="translate(0 222)">
+<text font-size="17" font-weight="bold">双路合计检测 FPS</text>
+<text x="552" text-anchor="end" fill="#3459a3">共 35,935 帧 · 59.892 FPS</text>
+<path d="M60 24H552" stroke="#d9e3e8"/>
+<text x="47" y="29" fill="#526975" text-anchor="end">60</text>
+<path d="M60 65H552" stroke="#d9e3e8"/>
+<text x="47" y="70" fill="#526975" text-anchor="end">59.9</text>
+<path d="M60 106H552" stroke="#d9e3e8"/>
+<text x="47" y="111" fill="#526975" text-anchor="end">59.8</text>
+<polyline points="84,51.33 133,92.33 182,51.33 231,85.50 280,65.00 329,65.00 378,44.50 427,71.83 476,58.17 525,99.17" stroke="#3459a3" stroke-width="2.5" fill="none"/>
+<circle cx="84" cy="51.33" r="4.5" fill="#3459a3" stroke="white" data-value="59.93333333333333"><title>第 1 分钟 · 双路合计检测 FPS · 59.93333333333333</title></circle>
+<text x="84" y="132" text-anchor="middle">59.93</text>
+<circle cx="133" cy="92.33" r="4.5" fill="#3459a3" stroke="white" data-value="59.833333333333336"><title>第 2 分钟 · 双路合计检测 FPS · 59.833333333333336</title></circle>
+<text x="133" y="132" text-anchor="middle">59.83</text>
+<circle cx="182" cy="51.33" r="4.5" fill="#3459a3" stroke="white" data-value="59.93333333333333"><title>第 3 分钟 · 双路合计检测 FPS · 59.93333333333333</title></circle>
+<text x="182" y="132" text-anchor="middle">59.93</text>
+<circle cx="231" cy="85.50" r="4.5" fill="#3459a3" stroke="white" data-value="59.85"><title>第 4 分钟 · 双路合计检测 FPS · 59.85</title></circle>
+<text x="231" y="132" text-anchor="middle">59.85</text>
+<circle cx="280" cy="65.00" r="4.5" fill="#3459a3" stroke="white" data-value="59.9"><title>第 5 分钟 · 双路合计检测 FPS · 59.9</title></circle>
+<text x="280" y="132" text-anchor="middle">59.90</text>
+<circle cx="329" cy="65.00" r="4.5" fill="#3459a3" stroke="white" data-value="59.9"><title>第 6 分钟 · 双路合计检测 FPS · 59.9</title></circle>
+<text x="329" y="132" text-anchor="middle">59.90</text>
+<circle cx="378" cy="44.50" r="4.5" fill="#3459a3" stroke="white" data-value="59.95"><title>第 7 分钟 · 双路合计检测 FPS · 59.95</title></circle>
+<text x="378" y="132" text-anchor="middle">59.95</text>
+<circle cx="427" cy="71.83" r="4.5" fill="#3459a3" stroke="white" data-value="59.88333333333333"><title>第 8 分钟 · 双路合计检测 FPS · 59.88333333333333</title></circle>
+<text x="427" y="132" text-anchor="middle">59.88</text>
+<circle cx="476" cy="58.17" r="4.5" fill="#3459a3" stroke="white" data-value="59.916666666666664"><title>第 9 分钟 · 双路合计检测 FPS · 59.916666666666664</title></circle>
+<text x="476" y="132" text-anchor="middle">59.92</text>
+<circle cx="525" cy="99.17" r="4.5" fill="#3459a3" stroke="white" data-value="59.81666666666667"><title>第 10 分钟 · 双路合计检测 FPS · 59.81666666666667</title></circle>
+<text x="525" y="132" text-anchor="middle">59.82</text>
+</g>
+<g transform="translate(0 390)">
+<text font-size="17" font-weight="bold">双路合并检测 P99（ms）</text>
+<text x="552" text-anchor="end" fill="#3459a3">整段 P99  73.94 ms</text>
+<path d="M60 24H552" stroke="#d9e3e8"/>
+<text x="47" y="29" fill="#526975" text-anchor="end">80</text>
+<path d="M60 65H552" stroke="#d9e3e8"/>
+<text x="47" y="70" fill="#526975" text-anchor="end">75</text>
+<path d="M60 106H552" stroke="#d9e3e8"/>
+<text x="47" y="111" fill="#526975" text-anchor="end">70</text>
+<polyline points="84,93.21 133,37.88 182,69.59 231,46.57 280,64.88 329,98.53 378,95.05 427,85.00 476,69.91 525,72.35" stroke="#3459a3" stroke-width="2.5" fill="none"/>
+<circle cx="84" cy="93.21" r="4.5" fill="#3459a3" stroke="white" data-value="71.56036400794983"><title>第 1 分钟 · 双路合并检测 P99（ms） · 71.56036400794983</title></circle>
+<text x="84" y="132" text-anchor="middle">71.56</text>
+<circle cx="133" cy="37.88" r="4.5" fill="#3459a3" stroke="white" data-value="78.30762633681297"><title>第 2 分钟 · 双路合并检测 P99（ms） · 78.30762633681297</title></circle>
+<text x="133" y="132" text-anchor="middle">78.31</text>
+<circle cx="182" cy="69.59" r="4.5" fill="#3459a3" stroke="white" data-value="74.440066665411"><title>第 3 分钟 · 双路合并检测 P99（ms） · 74.440066665411</title></circle>
+<text x="182" y="132" text-anchor="middle">74.44</text>
+<circle cx="231" cy="46.57" r="4.5" fill="#3459a3" stroke="white" data-value="77.247325360775"><title>第 4 分钟 · 双路合并检测 P99（ms） · 77.247325360775</title></circle>
+<text x="231" y="132" text-anchor="middle">77.25</text>
+<circle cx="280" cy="64.88" r="4.5" fill="#3459a3" stroke="white" data-value="75.01491165161133"><title>第 5 分钟 · 双路合并检测 P99（ms） · 75.01491165161133</title></circle>
+<text x="280" y="132" text-anchor="middle">75.01</text>
+<circle cx="329" cy="98.53" r="4.5" fill="#3459a3" stroke="white" data-value="70.91154664754868"><title>第 6 分钟 · 双路合并检测 P99（ms） · 70.91154664754868</title></circle>
+<text x="329" y="132" text-anchor="middle">70.91</text>
+<circle cx="378" cy="95.05" r="4.5" fill="#3459a3" stroke="white" data-value="71.33483836054802"><title>第 7 分钟 · 双路合并检测 P99（ms） · 71.33483836054802</title></circle>
+<text x="378" y="132" text-anchor="middle">71.33</text>
+<circle cx="427" cy="85.00" r="4.5" fill="#3459a3" stroke="white" data-value="72.56040266156197"><title>第 8 分钟 · 双路合并检测 P99（ms） · 72.56040266156197</title></circle>
+<text x="427" y="132" text-anchor="middle">72.56</text>
+<circle cx="476" cy="69.91" r="4.5" fill="#3459a3" stroke="white" data-value="74.4016946554184"><title>第 9 分钟 · 双路合并检测 P99（ms） · 74.4016946554184</title></circle>
+<text x="476" y="132" text-anchor="middle">74.40</text>
+<circle cx="525" cy="72.35" r="4.5" fill="#3459a3" stroke="white" data-value="74.10371235013008"><title>第 10 分钟 · 双路合并检测 P99（ms） · 74.10371235013008</title></circle>
+<text x="525" y="132" text-anchor="middle">74.10</text>
+</g>
+<g transform="translate(0 558)">
+<text font-size="17" font-weight="bold">SoC 温度峰值（°C）</text>
+<text x="552" text-anchor="end" fill="#3459a3">共 598 次采样 · 最高 49.92 °C</text>
+<path d="M60 24H552" stroke="#d9e3e8"/>
+<text x="47" y="29" fill="#526975" text-anchor="end">52</text>
+<path d="M60 65H552" stroke="#d9e3e8"/>
+<text x="47" y="70" fill="#526975" text-anchor="end">49</text>
+<path d="M60 106H552" stroke="#d9e3e8"/>
+<text x="47" y="111" fill="#526975" text-anchor="end">46</text>
+<polyline points="84,102.86 133,102.86 182,90.24 231,52.39 280,90.24 329,52.39 378,65.00 427,52.39 476,52.39 525,52.39" stroke="#3459a3" stroke-width="2.5" fill="none"/>
+<circle cx="84" cy="102.86" r="4.5" fill="#3459a3" stroke="white" data-value="46.23"><title>第 1 分钟 · SoC 温度峰值（°C） · 46.23</title></circle>
+<text x="84" y="132" text-anchor="middle">46.23</text>
+<circle cx="133" cy="102.86" r="4.5" fill="#3459a3" stroke="white" data-value="46.23"><title>第 2 分钟 · SoC 温度峰值（°C） · 46.23</title></circle>
+<text x="133" y="132" text-anchor="middle">46.23</text>
+<circle cx="182" cy="90.24" r="4.5" fill="#3459a3" stroke="white" data-value="47.153"><title>第 3 分钟 · SoC 温度峰值（°C） · 47.153</title></circle>
+<text x="182" y="132" text-anchor="middle">47.15</text>
+<circle cx="231" cy="52.39" r="4.5" fill="#3459a3" stroke="white" data-value="49.923"><title>第 4 分钟 · SoC 温度峰值（°C） · 49.923</title></circle>
+<text x="231" y="132" text-anchor="middle">49.92</text>
+<circle cx="280" cy="90.24" r="4.5" fill="#3459a3" stroke="white" data-value="47.153"><title>第 5 分钟 · SoC 温度峰值（°C） · 47.153</title></circle>
+<text x="280" y="132" text-anchor="middle">47.15</text>
+<circle cx="329" cy="52.39" r="4.5" fill="#3459a3" stroke="white" data-value="49.923"><title>第 6 分钟 · SoC 温度峰值（°C） · 49.923</title></circle>
+<text x="329" y="132" text-anchor="middle">49.92</text>
+<circle cx="378" cy="65.00" r="4.5" fill="#3459a3" stroke="white" data-value="49.0"><title>第 7 分钟 · SoC 温度峰值（°C） · 49.0</title></circle>
+<text x="378" y="132" text-anchor="middle">49.00</text>
+<circle cx="427" cy="52.39" r="4.5" fill="#3459a3" stroke="white" data-value="49.923"><title>第 8 分钟 · SoC 温度峰值（°C） · 49.923</title></circle>
+<text x="427" y="132" text-anchor="middle">49.92</text>
+<circle cx="476" cy="52.39" r="4.5" fill="#3459a3" stroke="white" data-value="49.923"><title>第 9 分钟 · SoC 温度峰值（°C） · 49.923</title></circle>
+<text x="476" y="132" text-anchor="middle">49.92</text>
+<circle cx="525" cy="52.39" r="4.5" fill="#3459a3" stroke="white" data-value="49.923"><title>第 10 分钟 · SoC 温度峰值（°C） · 49.923</title></circle>
+<text x="525" y="132" text-anchor="middle">49.92</text>
+</g>
+<path d="M0 707H552" stroke="#d9e3e8"/>
+<text y="733" fill="#526975" font-family="monospace">20261228-081141-dual-replay-1c72967ce7</text>
+</g>
+<text x="30" y="784" font-size="16">各纵轴局部放大。每分钟检测 FPS 为该分钟检测帧数除以 60。整段 P99 取自实验矩阵中的 600 秒统计。</text>
+</g></svg>

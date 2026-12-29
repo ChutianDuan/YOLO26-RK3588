@@ -2,6 +2,8 @@
 
 实验入口把同一份场景解析为原生程序参数，记录二进制、模型和输入的内容哈希，再从原生输出计算指标。Web 和命令行共用 [场景解析器](../edgevision/scenarios.py)、[进程管理](../edgevision/experiments.py) 和 [报告读取器](../edgevision/experiment_reports.py)。这些 Python 模块使用系统标准库，数据采集和推理仍由 C++ 完成。
 
+已有结果可直接查[分析索引](../test/analysis/README.md)。新实验按[测试指南](../test/README.md#汇总与持续更新)导出 CSV 并复算汇总。
+
 ## 从自有素材开始
 
 在项目根目录执行。板端需有已适配的 RKNN、MPP、RGA、OpenCV、模型权重和构建产物。文件转 MJPEG 清单还需系统 FFmpeg。仅查看帮助、场景、归档或执行 CPU 协议测试无需打开摄像头或初始化 NPU。

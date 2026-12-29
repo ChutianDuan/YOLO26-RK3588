@@ -25,9 +25,9 @@
 | 工作台如何跟随实时数据 | [JPEG 发布](../yolo_run/camera/common/web_frames.cpp)、[日志索引](../edgevision/replay.py) | [HTTP 边界](../edgevision/web.py)、[交互](../visiontrack/player.js)、[画面绘制](../visiontrack/render.js) |
 | 为什么这组数字不可比 | [指标](../edgevision/metrics.py)、[Trace](../edgevision/traces.py) | [对比与回归](../edgevision/experiment_reports.py)、[检测和轨迹质量](../edgevision/quality.py) |
 
-## 资料沿革与迁移
+## 从实现追到测试证据
 
 - `yolo_run/`、`yolo_model_rknn/` 和 `env/` 保留原位，原有模型相对路径和二进制名可以继续使用。[原生命令](native.md)适合隔离 SDK、相机和算法问题。`bash scripts/dev.sh lab plan` 可核对场景最终采用的模型与参数，场景默认值可能与直接调用程序不同。
-- 本机保留 `docs/`、`test/reports/` 的历史技术资料。测试代码集中到 [test](../test/README.md)，旧版跟踪工具和说明见 [Trace](../test/tools/trace/README.md)。旧版推理实现、硬件限制和测量方法以当时版本为准。当前判断依据集中在本手册及 `handbook/results/`。
+- [技术文档](../docs/README.md)按相机、内存和文件视频解释当前源码。先用[测试指南](../test/README.md)复现实验，再从[分析索引](../test/analysis/README.md)查看按批次汇总的读数、历史证据和异常轮次。逐帧审计见 [Trace](../test/tools/trace/README.md)。
 - 板端私有测试集、视频、编译目录、旧版日志、工作台素材和逐帧 JPEG 不进入仓库。全新检出时，缺少默认素材的场景会标注未就绪。可以用自己的输入、已登记的媒体编号或本机原始清单替代。`check` 与 `test` 使用同一套 CPU 回归。没有板端可选 Trace 夹具时跳过对应历史格式复核。
 - 新实验运行到 `runs/<run_id>/` 中。原有 CSV、JSONL 和 Trace 可以按[实验手册](experiments.md)查询或导入。历史记录的来源、缺失字段和计时限制随报告保留。不要把不同机器的 `run.json` 直接视为可执行任务。

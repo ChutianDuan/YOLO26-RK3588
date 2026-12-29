@@ -20,8 +20,14 @@ compile_commands.json
 __pycache__/
 *.py[cod]
 
-# Test sources are versioned. Keep recordings, source archives and local results private.
-/docs/
+# Only the reviewed technical guides belong in the source distribution.
+/docs/*
+!/docs/README.md
+!/docs/camera.md
+!/docs/buffers.md
+!/docs/video.md
+
+# Keep recordings, local material and raw results private.
 /test/fixtures/
 /test/results/
 /test/archive/

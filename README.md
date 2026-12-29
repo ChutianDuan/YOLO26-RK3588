@@ -202,9 +202,11 @@ bash scripts/dev.sh lab run dual-camera --input "$CAM_A" --input "$CAM_B" \
 | [scripts/dev.sh](scripts/dev.sh) · [env](env/) | 统一命令、系统工具链隔离、环境检查 |
 | [configs](configs/) · [edgevision](edgevision/) | 模型清单、场景、实验矩阵、媒体管理、标注评分、报告与本机服务 |
 | [yolo_run](yolo_run/README.md) | C++17 原生应用、硬件接口、跟踪、调度、采样与 Trace |
+| [技术文档](docs/README.md) | 从程序入口追到帧、缓冲归还、NPU 调度、检测校正与故障现场 |
 | [model_lab](handbook/models.md) · [yolo_model_rknn](yolo_model_rknn/README.md) | 开发主机训练、微调、导出、量化、板端张量检查与 12 份 RKNN |
 | [visiontrack](visiontrack/) | 浏览器原生模块与 Canvas 工作台，无需 Node 服务或前端构建 |
 | [test](test/README.md) | Python 与原生测试、实板故障注入、浏览器联调、Trace、两版对照与证据导出 |
+| [测试分析](test/analysis/README.md) · [矩阵明细](test/analysis/matrices.md) | 按场景、模型、配置和时钟查实测结果，复核长测趋势、异常轮次与历史基线 |
 | [handbook](handbook/README.md) · [学习路线](学习路线.md) | 操作指南、架构、实验协议、报告、截图与排障 |
 
 所有测试共用 [test/](test/README.md) 与同一套 CMake 目标。`bash scripts/dev.sh test` 和 `check` 执行相同的 CPU 回归。`test/fixtures/` 放本机输入，`test/results/` 放验收数据，`runs/` 只存默认工作台和命令行发起的实验。请按[模型说明](handbook/models.md)和数据来源管理权重、录像、身份信息及发布范围。

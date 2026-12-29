@@ -11,13 +11,15 @@ import unittest
 from urllib.parse import unquote, urlsplit
 
 from edgevision import ROOT
+from test.tools.distribution import GUIDES
 
 
 # Stay out of local fixture, archive, build and media trees. An unpacked source
 # distribution has the same documents and linked files but no Git metadata.
 PAGES = ("README.md", "环境配置.md", "学习路线.md", "handbook/README.md",
          "yolo_run/README.md", "yolo_run/video/MULTI_VIDEO.md", "yolo_model_rknn/README.md")
-PATTERNS = ("test/README.md", "test/tools/trace/*.md", "handbook/*.md", "yolo_run/deploy/*.md", "yolo_model_rknn/*/*.md", "model_lab/*.md")
+PATTERNS = ("test/README.md", "test/analysis/*.md", "test/tools/trace/*.md", "handbook/*.md",
+            "handbook/results/*.md", "yolo_run/deploy/*.md", "yolo_model_rknn/*/*.md", "model_lab/*.md")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^\s]*)")
 LINK = re.compile(r'\]\(\s*(<[^>]+>|[^\s)]+)|^ {0,3}\[[^]]+\]:\s*(<[^>]+>|\S+)'
                   r'|<(?:img|a|source)\s+[^>]*?\b(?:src|href)=["\']([^"\']+)["\']', re.I)
@@ -67,13 +69,30 @@ def _invalid_number(token: str) -> None:
 class PublishedDocs(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        pages = {ROOT / name for name in PAGES}
+        pages = {ROOT / name for name in (*PAGES, *GUIDES)}
         for pattern in PATTERNS:
             pages.update(ROOT.glob(pattern))
         cls.pages = {page: _read_page(page) for page in sorted(pages)}
 
+    def test_distinct_pages_and_table_widths(self) -> None:
+        seen = {}
+        for page, (prose, _) in self.pages.items():
+            content = page.read_bytes()
+            self.assertNotIn(content, seen, f"duplicate pages: {page} and {seen.get(content)}")
+            seen[content] = page
+            width = 0
+            for number, line in prose.items():
+                if not line.startswith("|"):
+                    width = 0
+                    continue
+                columns = len(re.findall(r"(?<!\\)\|", line))
+                if width:
+                    self.assertEqual(columns, width, f"{page.relative_to(ROOT)}:{number} table width")
+                width = columns
+
     def test_local_links_and_distribution(self) -> None:
         references = {page.relative_to(ROOT): str(page.relative_to(ROOT)) for page in self.pages}
+        links = {page: set() for page in self.pages}
         for page, (prose, _) in self.pages.items():
             for number, line in prose.items():
                 # Inline code often documents optional board-local files.
@@ -90,9 +109,21 @@ class PublishedDocs(unittest.TestCase):
                         self.assertTrue(target.is_relative_to(ROOT), "link escapes the repository")
                         self.assertTrue(target.exists(), f"missing file or directory {target.relative_to(ROOT)}")
                         references.setdefault(target.relative_to(ROOT), where)
+                        if target in self.pages:
+                            links[page].add(target)
                         if link.fragment and target.suffix.lower() == ".md":
                             headings = self.pages[target][0] if target in self.pages else _read_page(target)[0]
                             self.assertIn(unquote(link.fragment), _anchors(headings))
+
+        # A valid link on an orphaned page should not hide an unreachable guide.
+        visited, pending = set(), [ROOT / "README.md"]
+        while pending:
+            page = pending.pop()
+            if page not in visited:
+                visited.add(page)
+                pending.extend(links[page] - visited)
+        guides = {ROOT / name for name in GUIDES} | set((ROOT / "test/analysis").glob("*.md"))
+        self.assertFalse(guides - visited, f"unreachable from README.md: {guides - visited}")
 
         # Check only referenced paths. Include new, not-yet-staged files while
         # rejecting ignored local files which happen to exist on the board.

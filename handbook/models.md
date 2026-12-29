@@ -84,7 +84,7 @@ done
 
 ### OSNet 的输入与输出
 
-**可复现边界。** 2026-12-28 在此板卡核对时，`/home/OSNet` 不存在。仓库保留 [OSNet 权重目录](../yolo_model_rknn/osnet_x0_25/)、三份 RKNN、摘要、[特征提取器](../yolo_run/model/osnet_engine.cpp)与[跨镜关联器](../yolo_run/tracking/person_reid.cpp)。`camera_multi_live` 和 `edge_model_probe` 链接工程的 `yolo_reid`，板端运行不依赖外部 OSNet 源码目录、PyTorch 或 torchreid。早期的 `test/reports/dual_camera_reid_20261202.md`、交接夹具和原始实验输出属于本机私有资料。
+**可复现边界。** 2026-12-28 在此板卡核对时，`/home/OSNet` 不存在。仓库保留 [OSNet 权重目录](../yolo_model_rknn/osnet_x0_25/)、三份 RKNN、摘要、[特征提取器](../yolo_run/model/osnet_engine.cpp)与[跨镜关联器](../yolo_run/tracking/person_reid.cpp)。`camera_multi_live` 和 `edge_model_probe` 链接工程的 `yolo_reid`，板端运行不依赖外部 OSNet 源码目录、PyTorch 或 torchreid。早期数据见[双路回放与身份交接](../test/analysis/capture.md#双路回放与身份交接)。交接夹具和原始输出不随源码分发。
 
 随权重说明记录其来源为 WILDTRACK 微调第 5 轮。原始训练工程、数据划分、`best.pth`、浮点 ONNX、28 张独立验证裁剪及当时的逐层量化配置未随这些权重提供。以下主机流程用于新训练和新导出。要复刻原权重，仍需从授权来源取得原训练工程、依赖版本、各阶段检查点、校准集和验证集，逐项核验。
 
@@ -288,8 +288,9 @@ bash scripts/dev.sh quality evaluate --truth "$bdd" \
 
 - [检测质量](../edgevision/quality.py)默认在置信度 0.25、IoU 0.5 统计 TP、FP、FN 和精确率、召回率、F1。按同类分数降序，匹配同帧可用的最大 IoU，先匹配普通真值，再处理忽略区。只有显式声明 `--candidate-floor` 不高于 0.001 且不高于工作阈值才计算 AP。每个被评类别采用其非负 `class_conf_thresholds` 覆盖值，否则沿用 `conf_threshold`。若还记录了独立的 `candidate_score_floor`，取二者较高值。只有实际门槛高于本次所需下限时才拒绝该评分。无门槛元数据的历史文件需核查原配置后再声明。
 - AP 使用分数至少 0.001 的候选，每类在 101 个召回点取精确率包络。mAP50:95 对 IoU 0.50 至 0.95 每隔 0.05 取值，再对有普通真值的类别取均值。继承模型每帧 300 个候选的上限。忽略区采用 IoU 规则，此处是项目对照口径，不等同于官方 COCO 评测。
-- 跟踪逐帧按同类 IoU 降序一对一匹配。`MOTA = 1 − (FN + FP + ID 切换次数) / GT`。每个相机独立统计 ID 切换。连续标注间漏匹配再找回计一次碎片，`longest_miss_labels` 单位是标注时刻数。抖动取连续命中同一 ID 的相邻标注中心残差之差的欧氏距离，单位像素。
+- 跟踪逐帧按同类 IoU 降序一对一匹配。`MOTA = 1 − (FN + FP + ID 切换次数) / GT`。每个相机独立统计 ID 切换。同一段连续可见期内，命中后漏匹配再找回计一次碎片，`longest_miss_labels` 单位是标注时刻数。抖动取连续命中同一 ID 的相邻标注中心残差之差的欧氏距离，单位像素。
 - `IDF1 = 2 × IDTP / (预测目标总数 + 真实目标总数)`。所有满足同类和 IoU 门槛的匹配累加为轨迹对权重，按连通分量用匈牙利算法做全序列一对一最大权匹配。局部模式隔离相机命名空间，跨镜模式共享全局 ID。缺少 ID 的框计入 `unassigned`，无法抵消真值漏检。无有效分母时返回 `null`。
+- 单路专项脚本记录的 `tracking_evaluator=bdd_reference` 对候选对与可见性中断有不同约定。历史 IDF1 和碎片数须按评分器分组，见[同一份轨迹的两种评分口径](../test/analysis/evidence.md#同一份轨迹的两种评分口径)。
 - 异步关联严格核验 `(camera_id, frame_id, det_id)`、源序号、局部 ID、原图框和分数，只回填对应的检测，避免提前给尚未关联的历史轨迹加分。若检测与关联都记录了 `timestamp_ms`，两者指向同一源帧，差值不得超过 0.001 ms。旧日志缺少一侧时刻时仍可按其余字段回填。OSNet 完成和关联结算允许晚于源帧。
 - `cross_camera_pairs` 统计不同相机上同一 ID 的所有无序观测对，按真值身份和预测身份均一致且两端都匹配来计算 TP。它覆盖整个标注时间段，长轨迹权重更大。特定交接应同时看 `links`。曝光同步和采集丢帧仍需另看设备日志。
 

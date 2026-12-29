@@ -11,6 +11,9 @@ import tempfile
 from edgevision import ROOT
 
 
+GUIDES = {"docs/README.md", "docs/camera.md", "docs/buffers.md", "docs/video.md"}
+
+
 def snapshot(target: Path) -> None:
     # Include new, non-ignored sources while validating a working tree before commit.
     raw = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -18,12 +21,13 @@ def snapshot(target: Path) -> None:
     # A file moved in a working tree can still be tracked at its old path.
     deleted = subprocess.check_output(["git", "ls-files", "--deleted", "-z"], cwd=ROOT)
     paths = sorted(set(os.fsdecode(raw).split("\0")) - set(os.fsdecode(deleted).split("\0")) - {""})
-    excluded = {"docs", "media", "runs", ".git", ".codex", ".agents", ".aws"}
+    excluded = {"media", "runs", ".git", ".codex", ".agents", ".aws"}
     digest = hashlib.sha256()
     for name in paths:
         path = Path(name)
         source = ROOT / path
         if (not path.parts or path.is_absolute() or ".." in path.parts or path.parts[0] in excluded or
+                (path.parts[0] == "docs" and name not in GUIDES) or
                 (path.parts[0] == "test" and len(path.parts) > 1 and
                  (path.parts[1] in {"fixtures", "results", "reports", "archive", "local"}
                   or path.parts[1].startswith("rknn_video_compare_"))) or

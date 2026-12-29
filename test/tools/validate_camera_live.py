@@ -10,7 +10,6 @@ import platform
 import re
 import statistics
 import subprocess
-import sys
 
 if __package__:
     from .paths import (bdd_evaluator, validate_traffic_fixture, fixture_image, SOURCE, LONG_FIXTURE,
@@ -91,10 +90,22 @@ def run(binary, work, name, args, env, timeout=300):
         raise RuntimeError(f'{name} checks failed: {checks}')
     return record
 
-def quality(output, pack):
-    sys.dont_write_bytecode = True
+def quality(output: Path, pack: Path) -> dict:
     compare, evaluator = bdd_evaluator(pack)
     manifest, labels, crowds = compare.load_context()
+    # The reference evaluator tests adjacent dictionary keys (i - 1). Keep
+    # original source IDs in the objects and use every annotation, including
+    # those for which the real-time pipeline emitted no prediction.
+    stride = manifest['ground_truth']['label_index_to_source_frame_stride']
+    mapping = json.loads((pack / 'frame_map.json').read_text(encoding='utf-8'))
+    if (type(stride) is not int or stride <= 0 or not isinstance(mapping, list) or not mapping
+            or len(mapping) != len(labels)
+            or any(not isinstance(row, dict) or type(row.get('label_index')) is not int
+                   or type(row.get('frame_index')) is not int or row['label_index'] != i
+                   or row['frame_index'] != i * stride or row['frame_index'] not in labels
+                   for i, row in enumerate(mapping))):
+        raise ValueError('BDD frame_map.json does not match the annotation timeline')
+    timeline = [row['frame_index'] for row in mapping]
     predictions = {index: [] for index in labels}
     present = set()
     for row in read(output):
@@ -112,7 +123,14 @@ def quality(output, pack):
             box = (b[0]*1280/800,b[1]*720/600,b[2]*1280/800,b[3]*720/600)
             predictions[index].append(evaluator.ObjectRecord(index,str(item['track_id']),manifest['classes'][cls],box,item['score']))
     candidates, ignored = compare.suppress_ignored(predictions, labels, crowds, .5)
-    metrics = evaluator.tracking_metrics(labels,candidates,.5,manifest['video']['fps']/6)
+    metrics = evaluator.tracking_metrics(
+        {i: labels[source] for i, source in enumerate(timeline)},
+        {i: candidates.get(source, []) for i, source in enumerate(timeline)},
+        .5, manifest['video']['fps'] / stride)
+    # This scorer uses greedy frame pairs for IDF1 and retains ever_matched
+    # across visibility gaps. Keep the distinction in exported results.
+    metrics.update(tracking_evaluator='bdd_reference', tracking_timebase='label_index',
+                   source_frame_stride=stride)
     errors = []
     for index, objects in labels.items():
         for a,b,iou in evaluator.match_frame(objects,candidates.get(index,[]),.5):

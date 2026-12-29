@@ -4,15 +4,52 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from benchmark_split_models import analyze, make_long_fixture, Monitor, native_build_commands, stats
 from benchmark_multi_video import complete_run
 from paths import validate_traffic_fixture
-from validate_camera_live import validated_events
+from validate_camera_live import quality, validated_events
 
 
 class SplitBenchmarkTest(unittest.TestCase):
+    def test_tracking_uses_every_annotation_including_missed_and_invisible_frames(self):
+        # Use a different stride from the private recording. Only source frames
+        # 0, 3, 12 and 18 were emitted and the person was invisible at 15.
+        manifest = dict(video=dict(fps=30), ground_truth=dict(label_index_to_source_frame_stride=3),
+                        annotated_class_ids=[0], classes=['person'])
+        labels = {i: [i] if i != 15 else [] for i in range(0, 19, 3)}
+        mapping = [dict(label_index=i, frame_index=n) for i, n in enumerate(labels)]
+        track = dict(class_id=0, score=.8, track_id=1, bbox=[10, 20, 30, 40])
+        compare, evaluator = mock.Mock(), mock.Mock()
+        compare.load_context.return_value = manifest, labels, {}
+        compare.suppress_ignored.side_effect = lambda predictions, *_: (predictions, 0)
+        evaluator.ObjectRecord.side_effect = lambda source, *_: source
+        evaluator.tracking_metrics.return_value = {}
+        evaluator.match_frame.return_value = []
+        with tempfile.TemporaryDirectory() as directory, mock.patch(
+                'validate_camera_live.bdd_evaluator', return_value=(compare, evaluator)):
+            pack = Path(directory)
+            events = pack / 'events.jsonl'
+            events.write_text(''.join(json.dumps(dict(type='frame', sequence=n, tracks=[track])) + '\n'
+                                      for n in (0, 3, 12, 18)))
+            path = pack / 'frame_map.json'
+            path.write_text(json.dumps(mapping))
+            result = quality(events, pack)
+            actual, candidates, iou, fps = evaluator.tracking_metrics.call_args.args
+            self.assertEqual((iou, fps), (.5, 10))
+            self.assertEqual(actual, dict(enumerate(labels.values())))
+            self.assertEqual(candidates, {0: [0], 1: [3], 2: [], 3: [], 4: [12], 5: [], 6: [18]})
+            self.assertEqual(result['missing_labeled_frames_scored_as_empty'], 3)
+            self.assertEqual(result['tracking_timebase'], 'label_index')
+            self.assertEqual(result['tracking_evaluator'], 'bdd_reference')
+            for bad in (None, {}, mapping[:-1], mapping[::-1], [mapping[1], *mapping[1:]],
+                        [{}, *mapping[1:]], [dict(label_index=False, frame_index=0), *mapping[1:]]):
+                path.write_text(json.dumps(bad))
+                with self.assertRaisesRegex(ValueError, 'frame_map'):
+                    quality(events, pack)
+
     def test_traffic_stretch_and_legacy_digest_handling(self):
         video = dict(width=1280, height=720, fps=30, decoded_frame_count=2, sha256='a' * 64)
         header = dict(type='mjpeg_fixture', width=800, height=600,
