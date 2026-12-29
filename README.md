@@ -4,6 +4,10 @@
 
 [快速启动](#快速启动) · [无界面运行](#无界面运行) · [板端验收](handbook/validation.md) · [界面截图](handbook/validation.md#工作台验收) · [工程手册](handbook/README.md)
 
+![RK3588 双摄系统架构示意图，展示跨镜行人关联、三核 NPU 并行调度及 MPP、RGA 与 RKNN 之间的 DMA-BUF 共享](handbook/rk3588-dual-camera-architecture.png)
+
+[查看 4K 原图](handbook/rk3588-dual-camera-architecture.png) · [架构详解](handbook/architecture.md)　图中两路局部 ID 07 和 12 关联为全局 ID 01。鸟瞰轨迹需完成[现场地面标定](handbook/workbench.md#有地面标定时)后才能显示。
+
 - [双路 YOLO26 + OSNet 的三核调度](#三核调度)　两路定速回放合计 **60.20 FPS**。Core 2 在行人特征提取间隙接手两路检测。
 - [MPP → RGA → NPU 的零拷贝路径](#零拷贝路径)　单路回放的 RKNN 输入提交 P50 从 CPU 上传的 6.549 ms 降至 FD 绑定的 **0.102 ms**。
 - [PTQ 量化对比](#ptq-量化对比)　交通模型混合量化的三核吞吐为 FP16 的 **3.93 倍**，在一个 BDD100K 片段上 mAP50 下降 **1.76 个百分点**。
