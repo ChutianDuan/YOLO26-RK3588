@@ -2,7 +2,7 @@
 
 目标是两路各 30 FPS。每路统计从源时间戳到检测后处理完成的 P99，另核对检测覆盖、按序校正和日志完整性。默认使用 YOLO26s COCO640 INT8 和 OSNet x0.25 FP16。
 
-[启动与验收](DUAL_CAMERA.md) · [乱序完成时序图](../../handbook/architecture.md#3--三核调度与轨迹) · [逐帧排查](../../docs/camera.md#双路如何从帧对追到全局身份)
+[启动与验收](DUAL_CAMERA.md) · [双路 60 FPS 的优化过程](#双路-60-fps-的优化过程) · [实板复测](#实板复测) · [逐帧排查](../../docs/camera.md#双路如何从帧对追到全局身份)
 
 ## 三个 NPU 核如何运行四个 Context
 
@@ -16,23 +16,108 @@
 
 ## 从派发到按序校正
 
-1. **领帧。** [DualScheduler](../npu/dual_scheduler.h) 每路留一个最新待检帧和两个已派发未校正名额。只替换没领走的帧。按路轮询跳过已满的通道，领取后才分配连续的 `dispatch_order`。
+1. **[Worker 领帧](#worker-从哪里领帧)。** 每路留一个最新待检帧和两个已派发未校正名额。按路轮询跳过已满的通道，领取后才分配连续的 `dispatch_order`。
 2. **选任务。** 只要有可派发的检测帧已等满 33 ms，Core 2 本次先做检测，仍按轮询选路。否则可领取到期的 OSNet 任务，两路共用 `--osnet-interval-ms`，默认 100 ms，可设 20–500 ms。已运行的任务不可抢占。
-3. **收结果。** 第 11 帧先完成时留在本路结果槽，等第 10 帧就绪才唤醒本路跟踪线程。它依次读取两个槽，另一台相机独立推进。完成校正并交出裁剪候选后，`finishResult` 才归还名额。有帧等待就唤醒 Worker，输入结束后最后一帧也能派发。
+3. **收结果。** 每路跟踪线程按 `dispatch_order` 读取结果。完成 ByteTrack 校正并交出裁剪候选后，`finishResult` 才归还本路名额。[乱序完成时序图](../../handbook/architecture.md#3--三核调度与轨迹)
 4. **退出。** 正常结束按输入、检测、校正、裁剪的顺序排空。取消时清空等待项，同时唤醒 Worker 和两路跟踪线程。执行中的调用保留租约直到完成，所有线程退出后再释放设备。[满载排空测试](../../test/cpp/dual_timing_test.cpp) · [并发与租约测试](../../test/cpp/dual_concurrency_test.cpp)
 
-## 检测延迟看哪几段
+## 双路 60 FPS 的优化过程
 
-| 逐帧字段 | 如何定位 |
-|---|---|
-| `queued_ms - timestamp_ms` | 到达、时间戳配对和 MPP 解码。检查 `pair_skew_ms` 与 `decode_ms` |
-| `queue_ms` | 等 Worker 或本路校正名额。结合 `detection_queue_replaced` 查覆盖率 |
-| `detected_ms - dispatched_ms` | Worker 处理一次检测的时间。对照 `rga_ms`、`input_bind_ms`、`rknn_run_ms`、`output_get_ms` 和 `postprocess_ms` |
-| `reorder_ms`、`track_ms` | 检测完成后的按序等待和跟踪校正，单独计量 |
+**为什么 `rknn_run` 的 P99 几乎没变，检测 P99 却下降了 32.4%？** 看 [`DualNpu::runWorker`](../npu/dual_npu.cpp#L51-L72) 的循环。执行完 `rknn_run`，同一个线程还要取回输出、在 CPU 上筛选检测框并提交结果，之后才能领取下一帧。缩短这段时间，既让当前帧更早完成，也减少了下一帧等待 Worker 的时间。
 
-每秒 60 帧分给三个 Worker，平均每次检测的时间预算为 50 ms，Core 2 还要给 OSNet 留时间。缩短取输出和后处理能让下一帧更早派发。端到端 P99 由同一帧的 `detected_ms - timestamp_ms` 计算，各段 P99 不可相加。
+### Worker 从哪里领帧
 
-默认模型每帧有 672,000 个类别分数。[引擎](../model/yolo_engine.cpp)按[量化范围](../../handbook/models.md#split-scores)直接取 INT8 后，每个 Context 的分数缓冲从 2,688,000 B 降到 672,000 B。[后处理](../model/yolo_postprocess.cpp)先取每个候选的最大值，保留原来的两轮 Top-K、同分顺序和类别阈值。[实板探针](../../test/cpp/dual_bindings_test.cpp)逐次检查取回的类型和容量。
+YOLO 的工作队列就在 [`channels_[camera].waiting`](../npu/dual_scheduler.h#L163-L167)。[两路相机](../npu/dual_scheduler.h#L239-L242)各有一个 `std::optional<DetectionJob>`，每路最多存一张待检帧。默认 `shared` 模式下，三个 Worker 共用这两个槽。
+
+```text
+源帧 → 时间戳配对 → 两路 MPP 分别解码
+  ↓
+YOLO 待检队列（每路只保留最新帧）
+  A 路 putFrame(0, …) → channels_[0].waiting
+  B 路 putFrame(1, …) → channels_[1].waiting
+  ↓
+Worker 领帧 → scheduler_.take(core) → takeLocked() 选路、移走帧并清空该槽
+  ↓
+RGA 预处理 → 绑定输入 → rknn_run → 取回输出 → CPU 后处理
+  ↓
+记录 detected_ms → 执行检测回调 → 提交到本路结果槽
+  ├─ Worker 可以领取下一项任务
+  └─ 跟踪线程按派发顺序校正 → 交出裁剪候选 → 归还本路检测名额
+```
+
+- **入队。** [解码线程](../camera/dual/dual_live.cpp#L234-L243)通过 [`npu.scheduler()` 返回的引用](../camera/dual/dual_live.cpp#L86-L88)调用 [`putFrame`](../npu/dual_scheduler.h#L43-L51)。新帧只会替换同路槽里尚未被领走的旧帧。
+- **取帧。** [Worker 循环](../npu/dual_npu.cpp#L51-L59)调用 [`take(core)`](../npu/dual_scheduler.h#L90-L104)。`takeLocked` 在同一把锁内[轮询选路](../npu/dual_scheduler.h#L198-L207)、[移走任务并清空待检槽](../npu/dual_scheduler.h#L229-L236)，保证一帧只交给一个 Worker。`work_ready_` 只负责唤醒等待任务的线程。
+
+[队列测试](../../test/cpp/dual_timing_test.cpp#L133-L145)给了一个例子。Worker 领帧前，A 路先后写入第 10、11 帧，B 路写入第 21 帧。此时两个槽里分别是 A11 和 B21，A 路记录一次替换。
+
+两路各 30 FPS，每秒共需完成 60 次检测。三个 Worker 每秒合计有 3,000 ms 的工作时间，平摊为每次检测 **50 ms**，其中还要给 Core 2 的 OSNet 和提交结果留时间。这个平均预算用来估算吞吐余量。单帧偶尔超过 50 ms，其他 Worker 仍可能及时接手新帧。
+
+### 检测延迟看哪几段
+
+下表取自[实板复测](#实板复测)中关闭 Web 的两次 **600 秒长测**。每列合并两路计量窗口内的检测事件，按[逐帧时间戳](../metrics/dual_live_stats.cpp#L149-L158)分别计算各项 P99。
+
+| 阶段 | `events.jsonl` 字段或计算式 | 原版 P99（ms） | 新版 P99（ms） |
+|---|---|---:|---:|
+| 采集至入队，含配对与解码 | `queued_ms - timestamp_ms` | 3.60 | 4.06 |
+| 等 Worker 或本路名额 | `queue_ms` | 22.60 | **6.57** |
+| `rknn_run` 调用 | `rknn_run_ms` | 37.38 | 37.38 |
+| 取回输出 | `output_get_ms` | 2.35 | **0.75** |
+| CPU 后处理 | `postprocess_ms` | 18.13 | **1.12** |
+| Worker 领帧至检测完成，含 RGA 和输入绑定 | `detected_ms - dispatched_ms` | 58.24 | **40.28** |
+| **源时间戳至检测完成** | `capture_to_detection_ms` | **73.31** | **49.57** |
+
+最后两行的时间范围有重叠，各阶段最慢的帧也可能不同。整帧 P99 要先对每帧计算 `detected_ms - timestamp_ms` 再取分位数，不能把分段 P99 相加。检测完成后的 `reorder_ms` 和 `track_ms` 单独计量。
+
+逐帧排查时，入队前偏慢先查 `pair_skew_ms` 和 `decode_ms`，排队偏慢查 `detection_queue_replaced`。若 Worker 领帧后耗时变长，还可对照 `rga_ms` 和 [`input_bind_ms` 等分段计时](../model/yolo_engine.cpp#L254-L295)定位预处理与输入绑定的开销。
+
+### 1. 让 RKNN 直接返回 INT8 分数
+
+默认模型的 `boxes[1,4,8400]` 继续取 FP32 坐标。`scores[1,80,8400]` 每帧有 672,000 个分数，原版通过 `want_float=1` 让 Runtime 全部转成 FP32。现在[引擎初始化](../model/yolo_engine.cpp#L147-L172)时检查张量，符合[量化与布局条件](../model/yolo_postprocess.cpp#L187-L192)的分数用 `want_float=0` 取回，其余合法输出沿用 FP32。
+
+每个 YOLO Context 的分数缓冲从 **2,688,000 B 减为 672,000 B**，缩小 75%。按 60 FPS 折算，两路每秒返回的分数数组合计从 161.28 MB 减为 40.32 MB。这是输出数组的逻辑数据量，实际 DDR 带宽需另测。[实板探针](../../test/cpp/dual_bindings_test.cpp#L282-L296)会检查两份输出的类型、预分配标志与容量。
+
+### 2. 先比较整数，再筛选和排序
+
+本次模型的分数张量共用 `zp = -128`、`scale ≈ 0.00386143`。按 `score = (q - zp) × scale` 还原，`q = -64` 得到约 0.2471，`q = -63` 得到约 0.2510。两者刚好分处 0.25 阈值两侧。正的比例系数保证大小顺序不变，因此可以直接在 INT8 上找出每个候选的最高分。[完整适用条件](../../handbook/models.md#split-scores)
+
+[`decodeSplit`](../model/yolo_postprocess.cpp#L122-L174) 仍然扫描全部分数。每个类别的 8,400 个位置在内存中连续，板端 GCC 将下面的 INT8 比较编译为 ARM NEON `smax`，一条向量指令可并行比较 16 对分数。
+
+```cpp
+// INT8 路径。best 初值为 -128，best[i] 保存位置 i 在已扫描类别中的最高分。
+for (int cls = 0; cls < c.num_classes; ++cls) {
+    const auto* class_scores = scores + size_t(cls) * anchors;
+    for (size_t i = 0; i < anchors; ++i)
+        best[i] = std::max(best[i], class_scores[i]);
+}
+```
+
+1. 还原 8,400 个最高分。最高分低于所有可用阈值的候选直接跳过，其余按最高分选前 300 个。
+2. 只还原这些候选的各类分数，最多 `300 × 80 = 24,000` 个。再从候选与类别的组合中选前 300 项，最后应用各类别阈值。同分沿用原始顺序。
+
+第二轮允许同一位置贡献多个类别。例如[排序回归](../../test/cpp/dual_live_test.cpp#L99-L139)中只剩一个位置，两个类别的分数恰好等于各自的阈值 0.25 和 0.125，两个框都应保留。若用第一轮剩余的位置数限制第二轮的框数，就会漏掉一个框。
+
+### 3. 只唤醒能按序取结果的跟踪线程
+
+原版的三个 Worker 和两路跟踪线程共用 `changed_`。每次完成检测都会广播，其他等待线程也可能醒来争锁。现在 Worker 等 `work_ready_`，每路跟踪线程只等自己的 `result_ready`。
+
+以相机 A 的派发序号 10 和 11 为例。[提交结果](../npu/dual_scheduler.h#L114-L140)时先写槽，再决定是否唤醒。
+
+```cpp
+channel.results[order % channel.results.size()].emplace(std::move(result));
+if (order == channel.next_result) channel.result_ready.notify_one();
+```
+
+若 11 先完成，它留在槽中。10 到达时唤醒 A 路跟踪线程，按 10、11 的顺序校正。B 路独立推进。若两个名额都已用完，跟踪线程调用 [`finishResult` 归还名额](../camera/dual/dual_live.cpp#L294-L298)时发现还有待检帧，就唤醒 Worker，保证输入结束时的[最后一帧也能派发](../../test/cpp/dual_timing_test.cpp#L190)。
+
+有新任务可领时，调度器仍用 `work_ready_.notify_all()` 唤醒等待中的 Worker。独占模式按相机分核，且只有 Core 2 可以领裁剪，若只唤醒一个 Worker，可能碰巧唤醒了无法处理该任务的线程。
+
+实测同时启用了三项改动，取输出和后处理的改善可从计时直接观察，唤醒策略的独立收益没有单独测量。
+
+### 同次提交的工程精简
+
+- **构建。** 33 处重复的编译告警配置合并到[运行时构建入口](../CMakeLists.txt#L7)和[独立测试入口](../../test/CMakeLists.txt#L3-L18)。日常构建中的测试直接继承运行时选项。
+- **参数。** Web 帧率、OSNet 间隔和队列深度共用[整数解析逻辑](../camera/dual/dual_live_main.cpp#L107-L120)，各参数保留自己的范围校验。
+- **回归。** 配对、乱序和队列排空集中在[时序测试](../../test/cpp/dual_timing_test.cpp)。跨镜交接和特征过期集中在[跟踪测试](../../test/cpp/dual_tracking_test.cpp#L152)。后处理用例沿用[独立的排序对照](../../test/cpp/dual_live_test.cpp#L47)。
 
 ## 队列深度、过期和首次分配
 
@@ -42,7 +127,7 @@
 
 ## 实板复测
 
-2026-12-29 在视美泰 RK3588A 上对照 `7e0ec5e` 与本次改动。两路独立 MPP 回放同一份 800×600 交通清单，每路 30 FPS。固定 `shared`、ReID 开、OSNet 间隔 100 ms、每路裁剪队列 8、预览关。每次预热 10 秒，先按[交错协议](../../handbook/validation.md#双路重测协议)轮换三种条件，再按[长测协议](../../handbook/validation.md#连续十分钟回放)各跑一次 600 秒。
+2026-12-29 在视美泰 RK3588A 上对照原版 `7e0ec5e` 与新版 `6b06260`。两路独立 MPP 回放同一份 800×600 交通清单，每路 30 FPS。固定 `shared`、ReID 开、OSNet 间隔 100 ms、每路裁剪队列 8、预览关。每次预热 10 秒，先按[交错协议](../../handbook/validation.md#双路重测协议)轮换三种条件，再按[长测协议](../../handbook/validation.md#连续十分钟回放)各跑一次 600 秒。
 
 | 条件 | 检测帧数 / 源帧数 | 合计 FPS | 合并 P99（ms） | A / B P99（ms） | 进程 CPU | 峰值 RSS（MiB） |
 |---|---:|---:|---:|---:|---:|---:|

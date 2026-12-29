@@ -162,9 +162,9 @@ public:
 private:
     struct Channel {
         std::condition_variable result_ready;
-        std::optional<DetectionJob> waiting;
-        std::array<std::optional<Result>, 2> results;
-        std::deque<Crop> crops;
+        std::optional<DetectionJob> waiting;  // 本路 YOLO 待检槽。putFrame 写入最新帧，takeLocked 移走后清空。
+        std::array<std::optional<Result>, 2> results;  // 按派发序号存放已完成、待校正的结果。
+        std::deque<Crop> crops;  // 本路 OSNet 裁剪队列，仅 Core 2 领取。
         std::map<int, double> last_sample;
         uint64_t next_dispatch = 0, next_result = 0;
         unsigned outstanding = 0;

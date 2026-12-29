@@ -18,7 +18,9 @@
 
 ## 三核调度
 
-**[2026-12-29 实板复测与逐轮曲线](yolo_run/deploy/DUAL_NPU_SCHEDULING.md#实板复测)**　同源回放，开启共享调度和 ReID，关闭预览和 Web。新版六轮 60 秒测试和一次 600 秒长测均达到双路合计 **60.00 FPS**。长测每分钟两路各检测并校正 1,800 帧。检测 P99 合并同一窗口内两路逐帧耗时，从源时间戳计至后处理结束。
+**[双路 60 FPS 是怎样跑稳的？](yolo_run/deploy/DUAL_NPU_SCHEDULING.md#双路-60-fps-的优化过程)**　十分钟对照中，`rknn_run` 的 P99 都是 37.38 ms。直接读取 INT8 分数、减少 CPU 排序后，Worker 能更早接手下一帧，排队 P99 从 22.60 降到 6.57 ms。
+
+[2026-12-29 实板复测与逐轮曲线](yolo_run/deploy/DUAL_NPU_SCHEDULING.md#实板复测)　同源回放，开启共享调度和 ReID，关闭预览和 Web。新版六轮 60 秒测试和一次 600 秒长测均达到双路合计 **60.00 FPS**。长测每分钟两路各检测并校正 1,800 帧。检测 P99 合并同一窗口内两路逐帧耗时，从源时间戳计至后处理结束。
 
 **两路输入共用三个 YOLO Context，OSNet 有独立的第四个 Context。** 默认使用 COCO 640 × 640 INT8 检测和 OSNet x0.25 FP16 行人特征。程序通过 `rknn_set_core_mask` 为每个 Context 指定一个 NPU 核。Core 2 的同一个 Worker 在两种模型间串行切换，任一路有就绪帧都可以利用空闲的检测能力。
 
