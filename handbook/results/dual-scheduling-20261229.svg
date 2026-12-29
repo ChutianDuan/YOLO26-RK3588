@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="404" viewBox="0 0 1040 404">
+<title>双路定速回放，逐轮采集到检测完成 P99，单位为毫秒，越低越好</title>
+<rect width="1040" height="404" rx="14" fill="#f7f9fb"/>
+<g font-family="Noto Sans CJK SC, sans-serif" font-size="14" fill="#172233">
+<text x="32" y="38" font-weight="bold" font-size="21">采集至检测完成 · P99（ms）</text>
+<circle cx="620" cy="32" r="5" fill="#717d91"/><text x="632" y="37">改造前</text>
+<circle cx="735" cy="32" r="5" fill="#00796d"/><text x="747" y="37">改造后</text>
+<circle cx="850" cy="32" r="5" fill="#3566cb"/><text x="862" y="37">改造后 + Web 8</text>
+<text x="72" y="81" font-size="17" font-weight="600">通道 A</text>
+<path stroke="#d5e0e6" d="M72 304h415"/><text x="59" y="309" fill="#52657c" text-anchor="end">0</text>
+<path stroke="#d5e0e6" d="M72 254h415"/><text x="59" y="259" fill="#52657c" text-anchor="end">20</text>
+<path stroke="#d5e0e6" d="M72 204h415"/><text x="59" y="209" fill="#52657c" text-anchor="end">40</text>
+<path stroke="#d5e0e6" d="M72 154h415"/><text x="59" y="159" fill="#52657c" text-anchor="end">60</text>
+<path stroke="#d5e0e6" d="M72 104h415"/><text x="59" y="109" fill="#52657c" text-anchor="end">80</text>
+<text x="72" y="332" text-anchor="middle">1</text>
+<text x="155" y="332" text-anchor="middle">2</text>
+<text x="238" y="332" text-anchor="middle">3</text>
+<text x="321" y="332" text-anchor="middle">4</text>
+<text x="404" y="332" text-anchor="middle">5</text>
+<text x="487" y="332" text-anchor="middle">6</text>
+<polyline stroke="#717d91" fill="none" stroke-width="2.5" points="72,114.04 155,115.84 238,117.12 321,131.84 404,120.87 487,117.63"/>
+<circle cx="72" cy="114.04" r="4.6" fill="#717d91" stroke="#fff"><title>75.98 ms</title></circle>
+<circle cx="155" cy="115.84" r="4.6" fill="#717d91" stroke="#fff"><title>75.26 ms</title></circle>
+<circle cx="238" cy="117.12" r="4.6" fill="#717d91" stroke="#fff"><title>74.75 ms</title></circle>
+<circle cx="321" cy="131.84" r="4.6" fill="#717d91" stroke="#fff"><title>68.87 ms</title></circle>
+<circle cx="404" cy="120.87" r="4.6" fill="#717d91" stroke="#fff"><title>73.25 ms</title></circle>
+<circle cx="487" cy="117.63" r="4.6" fill="#717d91" stroke="#fff"><title>74.55 ms</title></circle>
+<polyline stroke="#00796d" fill="none" stroke-width="2.5" points="72,180.81 155,180.11 238,180.01 321,180.76 404,179.95 487,179.34"/>
+<circle cx="72" cy="180.81" r="4.6" fill="#00796d" stroke="#fff"><title>49.27 ms</title></circle>
+<circle cx="155" cy="180.11" r="4.6" fill="#00796d" stroke="#fff"><title>49.56 ms</title></circle>
+<circle cx="238" cy="180.01" r="4.6" fill="#00796d" stroke="#fff"><title>49.59 ms</title></circle>
+<circle cx="321" cy="180.76" r="4.6" fill="#00796d" stroke="#fff"><title>49.30 ms</title></circle>
+<circle cx="404" cy="179.95" r="4.6" fill="#00796d" stroke="#fff"><title>49.62 ms</title></circle>
+<circle cx="487" cy="179.34" r="4.6" fill="#00796d" stroke="#fff"><title>49.87 ms</title></circle>
+<polyline stroke="#3566cb" fill="none" stroke-width="2.5" points="72,190.21 155,190.89 238,180.36 321,189.17 404,190.86 487,191.29"/>
+<circle cx="72" cy="190.21" r="4.6" fill="#3566cb" stroke="#fff"><title>45.52 ms</title></circle>
+<circle cx="155" cy="190.89" r="4.6" fill="#3566cb" stroke="#fff"><title>45.25 ms</title></circle>
+<circle cx="238" cy="180.36" r="4.6" fill="#3566cb" stroke="#fff"><title>49.46 ms</title></circle>
+<circle cx="321" cy="189.17" r="4.6" fill="#3566cb" stroke="#fff"><title>45.93 ms</title></circle>
+<circle cx="404" cy="190.86" r="4.6" fill="#3566cb" stroke="#fff"><title>45.26 ms</title></circle>
+<circle cx="487" cy="191.29" r="4.6" fill="#3566cb" stroke="#fff"><title>45.08 ms</title></circle>
+<text x="580" y="81" font-size="17" font-weight="600">通道 B</text>
+<path stroke="#d5e0e6" d="M580 304h415"/><text x="567" y="309" fill="#52657c" text-anchor="end">0</text>
+<path stroke="#d5e0e6" d="M580 254h415"/><text x="567" y="259" fill="#52657c" text-anchor="end">20</text>
+<path stroke="#d5e0e6" d="M580 204h415"/><text x="567" y="209" fill="#52657c" text-anchor="end">40</text>
+<path stroke="#d5e0e6" d="M580 154h415"/><text x="567" y="159" fill="#52657c" text-anchor="end">60</text>
+<path stroke="#d5e0e6" d="M580 104h415"/><text x="567" y="109" fill="#52657c" text-anchor="end">80</text>
+<text x="580" y="332" text-anchor="middle">1</text>
+<text x="663" y="332" text-anchor="middle">2</text>
+<text x="746" y="332" text-anchor="middle">3</text>
+<text x="829" y="332" text-anchor="middle">4</text>
+<text x="912" y="332" text-anchor="middle">5</text>
+<text x="995" y="332" text-anchor="middle">6</text>
+<polyline stroke="#717d91" fill="none" stroke-width="2.5" points="580,118.54 663,122.87 746,126.81 829,126.25 912,109.12 995,115.74"/>
+<circle cx="580" cy="118.54" r="4.6" fill="#717d91" stroke="#fff"><title>74.18 ms</title></circle>
+<circle cx="663" cy="122.87" r="4.6" fill="#717d91" stroke="#fff"><title>72.45 ms</title></circle>
+<circle cx="746" cy="126.81" r="4.6" fill="#717d91" stroke="#fff"><title>70.88 ms</title></circle>
+<circle cx="829" cy="126.25" r="4.6" fill="#717d91" stroke="#fff"><title>71.10 ms</title></circle>
+<circle cx="912" cy="109.12" r="4.6" fill="#717d91" stroke="#fff"><title>77.95 ms</title></circle>
+<circle cx="995" cy="115.74" r="4.6" fill="#717d91" stroke="#fff"><title>75.30 ms</title></circle>
+<polyline stroke="#00796d" fill="none" stroke-width="2.5" points="580,180.05 663,180.03 746,180.71 829,179.89 912,178.63 995,179.55"/>
+<circle cx="580" cy="180.05" r="4.6" fill="#00796d" stroke="#fff"><title>49.58 ms</title></circle>
+<circle cx="663" cy="180.03" r="4.6" fill="#00796d" stroke="#fff"><title>49.59 ms</title></circle>
+<circle cx="746" cy="180.71" r="4.6" fill="#00796d" stroke="#fff"><title>49.32 ms</title></circle>
+<circle cx="829" cy="179.89" r="4.6" fill="#00796d" stroke="#fff"><title>49.65 ms</title></circle>
+<circle cx="912" cy="178.63" r="4.6" fill="#00796d" stroke="#fff"><title>50.15 ms</title></circle>
+<circle cx="995" cy="179.55" r="4.6" fill="#00796d" stroke="#fff"><title>49.78 ms</title></circle>
+<polyline stroke="#3566cb" fill="none" stroke-width="2.5" points="580,190.46 663,190.83 746,181.65 829,189.78 912,190.43 995,191.43"/>
+<circle cx="580" cy="190.46" r="4.6" fill="#3566cb" stroke="#fff"><title>45.42 ms</title></circle>
+<circle cx="663" cy="190.83" r="4.6" fill="#3566cb" stroke="#fff"><title>45.27 ms</title></circle>
+<circle cx="746" cy="181.65" r="4.6" fill="#3566cb" stroke="#fff"><title>48.94 ms</title></circle>
+<circle cx="829" cy="189.78" r="4.6" fill="#3566cb" stroke="#fff"><title>45.69 ms</title></circle>
+<circle cx="912" cy="190.43" r="4.6" fill="#3566cb" stroke="#fff"><title>45.43 ms</title></circle>
+<circle cx="995" cy="191.43" r="4.6" fill="#3566cb" stroke="#fff"><title>45.03 ms</title></circle>
+<text x="32" y="379" fill="#52657c">每轮各运行三种配置，轮换先后顺序。预热 10 秒，计量 60 秒。Web 仅发布帧对，未连接浏览器。</text></g></svg>

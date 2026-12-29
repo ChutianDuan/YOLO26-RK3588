@@ -9,7 +9,7 @@
 - 摄像头继续采集 800×600；MJPEG 请求 30 FPS，YUYV 请求 15 FPS。
 - `camera_run` 或 `camera_live --stabilize off`：RGA 读取完整 800×600，缩放为 640×480，并在 RGB 640×640 中上下各补 80 行 114。`camera_live` 默认防抖开启：读取本帧 720×540 ROI，再映射到相同的 800×600 虚拟画布/640×480 模型有效区域，会裁去部分边缘视野。
 - 输入是 RGB UINT8 NHWC，`pass_through=0`。模型已配置 mean=0、std=255，应用不再除以 255。
-- 输出请求 `want_float=1`，根据查询到的属性识别 `boxes[1,4,8400]` 和 `scores[1,80,8400]`，不依赖输出顺序。boxes 已解码为模型坐标 xyxy，scores 已做 sigmoid。
+- 根据张量属性识别 `boxes[1,4,8400]` 和 `scores[1,80,8400]`，不依赖输出顺序。框为模型坐标 xyxy，分数已做 sigmoid。FP16 版两份输出均请求 FP32，量化版按[分数范围](../../handbook/models.md#split-scores)决定是否直接取 INT8。
 - C++ 执行两阶段 TopK=300，不加 NMS；检测框恢复为 800×600 输入画布坐标：`x=x_model/0.8`、`y=(y_model-80)/0.8`，再限制到 800×600 边界。
 - 解码 NV12、推理 RGB、编码 NV12 仍是独立缓冲。每个推理 Worker 独占一个 Context、预处理器及 RGB DMA-BUF，RGA 同步完成后才交给 NPU；最后一个帧租约释放后才覆盖 RGB。CPU 首次初始化补边，后续复用；不宣称端到端零拷贝。
 - 浏览器显示 800×600 画布、COCO 类别和跟踪 ID；默认是防抖画布，关闭防抖才是完整原图。640×640 补边画布只用于推理。JSONL v2 记录坐标域和逐帧 ROI，逆映射见 [防抖说明](STABILIZATION.md)。

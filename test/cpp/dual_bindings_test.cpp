@@ -280,9 +280,18 @@ int __wrap_rknn_run(rknn_context ctx, rknn_run_extend* options) {
 }
 int __real_rknn_outputs_release(rknn_context, uint32_t, rknn_output*);
 int __wrap_rknn_outputs_release(rknn_context ctx, uint32_t n, rknn_output* output) {
+    // 本探针固定使用 COCO640 INT8。释放前核实真实取回类型，不依赖模型输出顺序。
+    bool boxes = false, scores = false;
+    for (uint32_t i = 0; output && i < n; ++i) {
+        const auto& out = output[i];
+        if (!out.is_prealloc || !out.buf) continue;
+        boxes |= out.want_float && out.size == 4 * 8400 * sizeof(float);
+        scores |= !out.want_float && out.size == 80 * 8400 * sizeof(int8_t);
+    }
     const int rc = __real_rknn_outputs_release(ctx, n, output);
     std::lock_guard<std::mutex> lock(mutex);
     auto& c = contexts[ctx];
+    if (c.binds) expect(n == 2 && boxes && scores, "expected preallocated FP32 boxes and INT8 scores");
     expect(rc == RKNN_SUCC && c.completed + 1 == c.runs, "invalid output release");
     expect(running.erase(c.mask) == 1, "output release without a matching core task");
     ++c.completed;

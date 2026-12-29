@@ -8,7 +8,7 @@
 
 [查看 4K 原图](handbook/rk3588-dual-camera-architecture.png) · [架构详解](handbook/architecture.md)　图中两路局部 ID 07 和 12 关联为全局 ID 01。鸟瞰轨迹需完成[现场地面标定](handbook/workbench.md#有地面标定时)后才能显示。
 
-- [双路 YOLO26 + OSNet 的三核调度](#三核调度)　两路定速回放合计 **60.20 FPS**。Core 2 在行人特征提取间隙接手两路检测。
+- [双路 YOLO26 + OSNet 的三核调度](#三核调度)　两路各 30 FPS 定速回放，连续 10 分钟检测 **36,000 / 36,000 帧**，检测 P99 从 73.31 降至 **49.57 ms**。
 - [MPP → RGA → NPU 的零拷贝路径](#零拷贝路径)　单路回放的 RKNN 输入提交 P50 从 CPU 上传的 6.549 ms 降至 FD 绑定的 **0.102 ms**。
 - [PTQ 量化对比](#ptq-量化对比)　交通模型混合量化的三核吞吐为 FP16 的 **3.93 倍**，在一个 BDD100K 片段上 mAP50 下降 **1.76 个百分点**。
 
@@ -17,6 +17,8 @@
 *BDD100K MOT 训练集的文件回放。检测框、轨迹和目标数量来自板端输出，底栏统计这次文件处理。*
 
 ## 三核调度
+
+**[2026-12-29 实板复测与逐轮曲线](yolo_run/deploy/DUAL_NPU_SCHEDULING.md#实板复测)**　同源回放，开启共享调度和 ReID，关闭预览和 Web。新版六轮 60 秒测试和一次 600 秒长测均达到双路合计 **60.00 FPS**。长测每分钟两路各检测并校正 1,800 帧。检测 P99 合并同一窗口内两路逐帧耗时，从源时间戳计至后处理结束。
 
 **两路输入共用三个 YOLO Context，OSNet 有独立的第四个 Context。** 默认使用 COCO 640 × 640 INT8 检测和 OSNet x0.25 FP16 行人特征。程序通过 `rknn_set_core_mask` 为每个 Context 指定一个 NPU 核。Core 2 的同一个 Worker 在两种模型间串行切换，任一路有就绪帧都可以利用空闲的检测能力。
 
@@ -36,16 +38,9 @@ flowchart LR
     O --> G["跨镜匹配 → 全局 ID"]
 ```
 
-每路最多有 2 帧已派发且尚未校正。即使第 11 帧先于第 10 帧完成，ByteTrack 也会先处理第 10 帧。检测结果先发布，OSNet 后续按相机、帧和检测框编号补上全局身份。
+每路最多有 2 帧已派发且尚未校正。即使第 11 帧先完成，ByteTrack 也会先处理第 10 帧。OSNet 稍后按相机、帧和检测框编号补上全局身份。共享模式下，可派发的检测帧等满 **33 ms** 时，Core 2 下一次优先取检测任务。独占模式下，Core 0 和 1 各负责一路，Core 2 只做 OSNet。[核分配与排队规则](yolo_run/deploy/DUAL_NPU_SCHEDULING.md)
 
-| 策略 | Core 0 | Core 1 | Core 2 |
-|---|---|---|---|
-| `shared` 共享 | A / B 检测 | A / B 检测 | A / B 检测与行人特征轮流执行 |
-| `dedicated` 独占 | A 检测 | B 检测 | 行人特征，关闭 ReID 时空闲 |
-
-共享模式下，Core 2 领取下一项任务时，若可派发的检测帧已等待 **33 ms**，优先做检测。两路 OSNet 共用最短派发间隔，默认 100 ms，可调 20–500 ms。该间隔独立于同一局部轨迹的 1 秒采样冷却和按源时间划分的 100 ms 关联批次。`osnet_queue_depth` 允许每路排队 1–8 份裁剪。裁剪的 500 ms 有效期从**源帧采集时刻**开始，等待派发和特征提取都占用这段时间。
-
-**为什么默认共享？** 在 RK3588A 上把同一段交通录像以约 30.1 FPS 分别送入两路 MPP。每项预热 2 秒、计量 10 秒，正反序各两轮。关闭预览和 Web 发布。下表为 4 轮中位数。双路进程 CPU 取计量窗口采样，检测 P99 从源帧时间戳计到检测完成。
+**为什么默认共享？** 2026-12-28 在 RK3588A 上把同一段交通录像以约 30.1 FPS 分别送入两路 MPP。关闭预览和 Web 发布，每项预热 2 秒、计量 10 秒。下表为正反序各两轮的中位数。进程 CPU 取计量窗口采样，检测 P99 从源帧时间戳计到检测完成。
 
 | 调度 | OSNet | 双路检测 FPS | 检测 P99（ms） | NPU 0 / 1 / 2 平均负载（%） | 进程 CPU |
 |---|---|---:|---:|---:|---:|
@@ -56,13 +51,13 @@ flowchart LR
 
 启用 OSNet 时，共享模式让 Core 2 在提取特征的间隙做检测。四轮合计检了 **2,407 / 2,408 帧**，独占为 **1,833 / 2,408 帧**。共享模式的吞吐中位数高 31.3%，进程 CPU 高 12.24 个百分点。这里的负载来自设备采样，核分配另用[双路 SDK 调用探针](handbook/validation.md#双路-worker-与实际的-sdk-调用)核对。
 
-再把同一片段循环成每路 30 FPS，做一次[连续 10 分钟的实板回放](handbook/validation.md#连续十分钟回放)。共享模式下共检测 **35,935 / 36,000 帧**，合计 **59.89 FPS**，检测 P99 为 **73.94 ms**。计量窗口内 Core 0 / 1 / 2 分别完成 12,009 / 12,002 / 11,924 次检测。连同 10 秒预热，Core 2 还执行了 4,095 次 OSNet。
+在 [2026-12-28 的 10 分钟回放](handbook/validation.md#连续十分钟回放)中，旧版共享模式共检测 **35,935 / 36,000 帧**，合计 **59.89 FPS**，检测 P99 为 **73.94 ms**。计量窗口内 Core 0 / 1 / 2 分别完成 12,009 / 12,002 / 11,924 次检测。连同 10 秒预热，Core 2 还执行了 4,095 次 OSNet。
 
 检测帧覆盖率与身份质量需分开看。[密集行人回放](handbook/validation.md#为什么检测帧覆盖率高身份仍会缺失)中，一轮 2,420 帧全部执行了检测，5,174 个行人标注框却只有 1,484 个检测匹配，全局 IDF1 为 0.0993。**同源双路适合测调度与回归**，跨视角精度和实摄曝光同步还需要两台相机。
 
 [重构前后实测](handbook/validation.md#双路重测协议) · [16 次调度对照与 OSNet 队列实验](handbook/results/pipeline.md) · [复现命令](handbook/validation.md#重跑调度与输入提交)
 
-[查看实际派发时间线](handbook/screenshots/dispatch.png) · [调度器](yolo_run/npu/dual_scheduler.h) · [Worker 与 Context](yolo_run/npu/dual_npu.cpp) · [身份关联](yolo_run/tracking/person_reid.cpp) · [调度决策与取舍](yolo_run/deploy/DUAL_NPU_SCHEDULING.md)
+[查看实际派发时间线](handbook/screenshots/dispatch.png) · [调度器](yolo_run/npu/dual_scheduler.h) · [Worker 与 Context](yolo_run/npu/dual_npu.cpp) · [身份关联](yolo_run/tracking/person_reid.cpp)
 
 ## 零拷贝路径
 

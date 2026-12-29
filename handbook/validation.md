@@ -559,7 +559,7 @@ bash test/tools/run_board_compare.sh after yolo_run/build-rk3588 "$out/after"
   --output "$out/summary.json" --markdown "$out/summary.md"
 ```
 
-可选的[交错对照](../test/tools/dual_series.py)按不同顺序轮换三种条件。本轮未执行这项长测。B 是改动前程序，A 是新程序且关闭 Web，W 是新程序且 Web 发布上限 8 对/秒。六轮穷举 B、A、W 的排列，每种条件在开头、居中和末尾各出现两次。预热 10 秒，按源时间计量 60 秒。报告保留每一轮，不把各轮 P99 平均成总体 P99。Web 发布测试只覆盖原生 JPEG 分支，不含浏览器、网络或显示器。
+2026-12-29 的[双路调度复测](../yolo_run/deploy/DUAL_NPU_SCHEDULING.md#实板复测)使用[交错对照](../test/tools/dual_series.py)，与上表分开记录。B 是改动前程序，A 是新程序且关闭 Web，W 是新程序且 Web 发布上限 8 对/秒。六轮穷举 B、A、W 的排列，每种条件在开头、居中和末尾各出现两次。预热 10 秒，按源时间计量 60 秒。报告保留每一轮，不把各轮 P99 平均成总体 P99。Web 发布测试只覆盖原生 JPEG 分支，不含浏览器、网络或显示器。
 
 ```bash
 /usr/bin/python3 -B -m test.tools.dual_series collect "$out/series" \

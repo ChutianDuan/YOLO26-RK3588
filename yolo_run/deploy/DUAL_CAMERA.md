@@ -2,7 +2,7 @@
 
 `camera_multi_live` 处理两路 800×600 MJPEG。两路独立运行 COCO 80 类检测与 ByteTrack，OSNet 只对行人做跨镜关联。默认 `shared` 由三个单核 Context 运行 YOLO，Core 2 上的同一线程还会串行执行独立的 OSNet Context。对照组 `dedicated` 固定 Core 0、1 各一路 YOLO，Core 2 只做 ReID。
 
-[调度原理与历史实测](DUAL_NPU_SCHEDULING.md) · [原生入口](../camera/dual/dual_live_main.cpp) · [线程与退出流程](../camera/dual/dual_live.cpp) · [实验场景](../../configs/scenarios/catalog.json)
+[调度规则与实板对照](DUAL_NPU_SCHEDULING.md) · [原生入口](../camera/dual/dual_live_main.cpp) · [线程与退出流程](../camera/dual/dual_live.cpp) · [实验场景](../../configs/scenarios/catalog.json)
 
 ## 构建与预检
 
@@ -104,8 +104,7 @@ sequenceDiagram
 ## 实时数据与回放协议
 
 - 两路回放共用一个批次起点，对应两份清单中较早的首帧。源时刻相对起点落在 `[0,100)` ms 的候选同批处理，恰好 100 ms 的候选进入下一批。更换启动时刻不会平移录像内的批次边界。实摄仍沿用主机单调时钟原点。外观样本的 3 秒有效期按查询与样本的源时刻判断，跟踪器提前看到的后续小框不改变该判断。
-- `--osnet-queue-depth` 指定每路待推理 RGB 裁剪队列容量，整数 1 至 8，默认 8。队满替换最早项。已过期的队首在去重、入队和领取任务前回收，计入 `crop_queue_expired`。特征池仍固定每路 10 槽。采样 `crop_waiting` 是当时的队列长度，`crop_capacity` 是启用中的容量，关闭 ReID 时为 0。
-- `--osnet-interval-ms` 设置 Core 2 两次 OSNet 任务开始的最短间隔，默认 100 ms，整数范围为 20 到 500。两路合计受限，已有可派发的 YOLO 等待 33 ms 时仍优先。间隔不改变每个局部 ID 的 1 秒采样冷却，也不改变 100 ms 的身份关联分批。关闭 ReID 时无 OSNet 任务。
+- `--osnet-queue-depth` 限制每路待推理裁剪数（1–8，默认 8），`--osnet-interval-ms` 限制两路合计派发间隔（20–500 ms，默认 100 ms）。队满替换最早项，过期回收计入 `crop_queue_expired`。采样 `crop_waiting` 为队列长度，`crop_capacity` 为启用的容量，关闭 ReID 时为 0。[派发与过期规则](DUAL_NPU_SCHEDULING.md#队列深度过期和首次分配)
 - `events.jsonl` 的首行 `meta` 给出两路来源、模型、标签、阈值、坐标系和计量窗。后台写线程逐行刷新，读取端只处理以换行结束的完整记录。`detection` 包含零目标帧。`pair_id` 标识同一帧对，推理过载时可能只产生其中一路检测。框为原图 `xyxy` 像素坐标。
 - 每次检测记录源时间 `timestamp_ms`、到达 `arrival_ms`、配对 `paired_ms`、排队 `queued_ms`、派发 `dispatched_ms`、检测完成 `detected_ms` 和校正起止 `track_begin_ms/track_end_ms`。用 `core` 及路内 `dispatch_order` 核对任务分配和乱序等待。`rknn_run_ms` 是应用调用耗时。
 - 用 `(camera_id, frame_id, det_id)` 将异步 `association` 关联回原检测。同一局部跟踪 ID 仅在单路单次运行内有效。`method` 为 `new` 新建、`peer` 同批互配、`gallery` 另一相机历史匹配或 `retained` 保留原绑定。仅实际比较的 `peer/gallery` 有余弦值 `similarity`。匹配门槛 0.65，批次 100 ms，跨路恢复窗口 3 秒。可见时刻与外观样本都要在窗口内，同路最后一次观测距候选不超过 1 秒的持有者受保护。两路跟踪均越过该批且在途裁剪数归零才允许提前结算，也可以等到批末 500 ms 超时，正常 EOF 排空后再结算剩余批次。`completed_ms` 为 OSNet 完成时刻，`association_age_ms` 包含等待批次结算的时间。

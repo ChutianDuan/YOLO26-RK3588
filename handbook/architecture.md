@@ -109,7 +109,7 @@ sequenceDiagram
     G->>G: 两路时间推进且无在途裁剪，或超时
 ```
 
-图示为可能的乱序完成。实际运行由 [DualScheduler](../yolo_run/npu/dual_scheduler.h) 仲裁。共享模式在三个单核 Worker 上各放一个 YOLO Context，Core 2 在同一个线程里串行切换到独立 OSNet Context。独占模式为每路分配一个 YOLO 核，启用 ReID 时 Core 2 处理 OSNet。每路 1 个待检测槽和最多 2 个已派发未校正的任务。轮询时优先避免一路长期得不到服务。共享 Core 2 若有待检任务已等待至少 33 ms，优先处理检测。两路 OSNet 的派发间隔默认 100 ms，`osnet_interval_ms` 可在 20–500 ms 内调整。源时钟的 100 ms 特征分批保持不变。详细取舍见[调度说明](../yolo_run/deploy/DUAL_NPU_SCHEDULING.md)。
+图中第 k+1 次检测先完成。[DualScheduler](../yolo_run/npu/dual_scheduler.h) 将结果留在 A 路的两个槽之一，等第 k 次完成再唤醒 A 路跟踪线程。B 路独立推进。每路还有一个待检槽，只有尚未派发的帧可以被新帧替换。共享模式下 Core 2 串行运行 YOLO 和 OSNet，见[核分配、派发优先级和限频](../yolo_run/deploy/DUAL_NPU_SCHEDULING.md)。
 
 每路一个 [ByteTrack](../yolo_run/tracking/byte_tracker.cpp) 实例，按源时间推进 Kalman 状态。高分框用于主要关联，低分框可恢复部分遮挡下的已有轨迹。[矩形分配](../yolo_run/tracking/assignment.h)保留真实检测索引。首轮代价为 `1 − IoU × 置信度`，门限 0.8。次轮代价为 `1 − IoU`，门限 0.5。未确认轨迹再用 0.7 门限匹配余下的高分框。不同类别或超过门限的边统一按未匹配代价 `门限 + 0.001` 参与求解，输出时舍弃。这样即使有两条略超门限的边，也不会抵消唯一可行的匹配。移除整行、整列都无候选的项后，矩形求解无需增加空白列。[回归用例](../test/cpp/assignment_test.cpp)用枚举最优部分分配复核转置、边界相等和无解的情形。渲染预测读取快照，不回写跟踪器。相机 A 的 L3 与 B 的 L3 可能是两个人。
 

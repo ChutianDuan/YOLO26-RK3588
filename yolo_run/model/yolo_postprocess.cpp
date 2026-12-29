@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <type_traits>
 
 namespace yolo {
 namespace {
@@ -103,48 +104,60 @@ void validateModelLayout(const rknn_tensor_attr& in, const std::vector<rknn_tens
     }
 }
 
-std::vector<Detection> decodeYolo26(const float* boxes, const float* scores, size_t anchors,
-                                   const TensorInput& input, const AppConfig& c,
-                                   YoloPostprocessScratch* scratch) {
+namespace {
+template<class Score>
+std::vector<Detection> decodeSplit(const float* boxes, const Score* scores, size_t anchors,
+                                   const TensorInput& input, const AppConfig& c, YoloPostprocessScratch& work,
+                                   std::vector<Score>& maxima, float scale = 1.F, int zp = 0) {
     validateGeometry(input, c);
     if (!boxes || !scores || anchors == 0 || c.output_interface != "split")
         throw std::runtime_error("invalid YOLO26 split decoder input");
     // 对齐当前 YOLO26 one-to-one 导出：先按每个候选的最高类别分数选 TopK，
     // 再对候选/类别组合选 TopK；同一候选可保留多个类别，不额外执行 NMS。
     // 并列分数按原始次序排序，与参考 NumPy 稳定排序一致，尤其影响 INT8 大量同分情况。
-    YoloPostprocessScratch local;
-    auto& work = scratch ? *scratch : local;
-    auto& ranked = work.ranked;
-    ranked.resize(anchors);
-    auto& anchor_scores = work.anchor_scores;
-    anchor_scores.assign(anchors, -1.F);
-    // scores[1,C,N] stores each class in contiguous memory. Range comparisons
-    // also reject non-finite values without a separate pass.
+    float minimum_threshold = c.conf_threshold;
+    for (float threshold : c.class_conf_thresholds)
+        if (threshold >= 0) minimum_threshold = std::min(minimum_threshold, threshold);
+
+    // scores[1,C,N] 按类别连续。INT8 全张量共用正的 scale，先取最大值再反量化。
+    // 浮点路径仍要排除 NaN 和大于 1 的值，负值过不了非负的最低阈值。
+    const auto probability = [=](Score value) {
+        if constexpr (std::is_same_v<Score, float>) return value;
+        else return (value - zp) * scale;
+    };
+    maxima.assign(anchors, std::numeric_limits<Score>::lowest());
+    // 保留连续区首地址，让板端 GCC 将 INT8 内层循环向量化为 smax。
+    Score* best = maxima.data();
     for (int cls = 0; cls < c.num_classes; ++cls) {
-        const float* class_scores = scores + size_t(cls) * anchors;
+        const Score* class_scores = scores + size_t(cls) * anchors;
         for (size_t i = 0; i < anchors; ++i) {
-            const float score = class_scores[i];
-            if (score >= 0 && score <= 1 && score > anchor_scores[i]) anchor_scores[i] = score;
+            Score score = class_scores[i];
+            if constexpr (std::is_same_v<Score, float>) score = score <= 1.F ? score : -1.F;
+            best[i] = std::max(best[i], score);
         }
     }
-    for (size_t i = 0; i < anchors; ++i) ranked[i] = {i, anchor_scores[i]};
+    // 低于所有阈值的候选不会挤掉任何保留项。第二次 Top-K 的上限仍按原始 N
+    // 计算，同一候选可以有多个类别入选，不能用筛选后的候选数限制输出框数。
+    auto& ranked = work.ranked;
+    ranked.clear();
+    ranked.reserve(anchors);
+    for (size_t i = 0; i < anchors; ++i) {
+        const float score = probability(best[i]);
+        if (score >= minimum_threshold) ranked.push_back({i, score});
+    }
     const size_t count = std::min<size_t>(300, anchors);
     const auto anchorOrder = [](const auto& a, const auto& b) {
         return a.score != b.score ? a.score > b.score : a.index < b.index;
     };
-    std::partial_sort(ranked.begin(), ranked.begin() + count, ranked.end(), anchorOrder);
+    const size_t anchor_count = std::min(count, ranked.size());
+    std::partial_sort(ranked.begin(), ranked.begin() + anchor_count, ranked.end(), anchorOrder);
     auto& pairs = work.pairs;
     pairs.clear();
     pairs.reserve(count * c.num_classes);
-    float minimum_threshold = c.conf_threshold;
-    for (float threshold : c.class_conf_thresholds)
-        if (threshold >= 0) minimum_threshold = std::min(minimum_threshold, threshold);
-    for (size_t rank = 0; rank < count; ++rank) {
+    for (size_t rank = 0; rank < anchor_count; ++rank) {
         for (int cls = 0; cls < c.num_classes; ++cls) {
-            const float value = scores[size_t(cls) * anchors + ranked[rank].index];
-            const float score = value >= 0 && value <= 1 ? value : -1.0F;
-            // Scores below every threshold cannot appear before any retained result.
-            if (score >= minimum_threshold)
+            const float score = probability(scores[size_t(cls) * anchors + ranked[rank].index]);
+            if (score >= minimum_threshold && score <= 1.F)
                 pairs.push_back({ranked[rank].index, rank * c.num_classes + size_t(cls), cls, score});
         }
     }
@@ -160,6 +173,31 @@ std::vector<Detection> decodeYolo26(const float* boxes, const float* scores, siz
         appendDetection(detections, input, c, pair.cls, pair.score, boxes + pair.anchor, anchors);
     }
     return detections;
+}
+}  // namespace
+
+std::vector<Detection> decodeYolo26(const float* boxes, const float* scores, size_t anchors,
+                                   const TensorInput& input, const AppConfig& c,
+                                   YoloPostprocessScratch* scratch) {
+    YoloPostprocessScratch local;
+    auto& work = scratch ? *scratch : local;
+    return decodeSplit(boxes, scores, anchors, input, c, work, work.anchor_scores);
+}
+
+bool canRankInt8Scores(const rknn_tensor_attr& a) {
+    // 仿射反量化 (q - zp) * scale 单调递增。检查两个端点即可覆盖所有 256 个值。
+    return a.type == RKNN_TENSOR_INT8 && a.qnt_type == RKNN_TENSOR_QNT_AFFINE_ASYMMETRIC &&
+           (a.fmt == RKNN_TENSOR_NCHW || a.fmt == RKNN_TENSOR_UNDEFINED) &&
+           a.n_elems && a.size == a.n_elems && a.zp == -128 && a.scale > 0 && 255.F * a.scale <= 1.F;
+}
+
+std::vector<Detection> decodeYolo26Int8(const float* boxes, const int8_t* scores,
+                                      const rknn_tensor_attr& attr, const TensorInput& input,
+                                      const AppConfig& c, YoloPostprocessScratch& work) {
+    if (!canRankInt8Scores(attr) || attr.n_dims != 3 || attr.dims[0] != 1 ||
+        attr.dims[1] != unsigned(c.num_classes) || uint64_t(attr.dims[1]) * attr.dims[2] != attr.n_elems)
+        throw std::runtime_error("invalid YOLO26 INT8 scores");
+    return decodeSplit(boxes, scores, attr.dims[2], input, c, work, work.anchor_scores_int8, attr.scale, attr.zp);
 }
 
 std::vector<Detection> decodeYolo26E2E(const std::vector<float>& rows, const TensorInput& input,

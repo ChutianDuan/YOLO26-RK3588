@@ -191,12 +191,7 @@ void equivalent(const InferResult& a, const InferResult& b) {
                 "same RGB CPU/DMA class, ordering, score or box mismatch");
     }
 }
-void hardwareChecks() {
-    const auto c = cocoConfig();
-    rgaChecks(c);
-    cv::Mat bus = cv::imread("/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg"), image;
-    require(!bus.empty(), "missing installed bus.jpg fixture");
-    cv::resize(bus, image, {800,600});
+void checkDetector(const AppConfig& c, const cv::Mat& image) {
     YoloEngine engine(c);
     ImagePreprocessor direct(c, engine.inputMemoryLayout()), reference(c, engine.inputMemoryLayout());
     auto dma_tensor = direct.prepare(image);
@@ -213,18 +208,29 @@ void hardwareChecks() {
             "same-input inference comparison used different RGB pixels");
     bool person = false, vehicle = false;
     require(!dma.detections.empty() && dma.detections.size() <= 300,
-            "COCO FP16 bus fixture returned no detections or exceeded TopK");
+            "COCO bus fixture returned no detections or exceeded TopK");
     for (const auto& d : dma.detections) {
         require(d.class_id >= 0 && d.class_id < 80 && std::isfinite(d.score) &&
                 std::isfinite(d.x1) && std::isfinite(d.y1) && std::isfinite(d.x2) && std::isfinite(d.y2) &&
                 d.score >= c.conf_threshold && d.score <= 1 && d.x1 >= 0 && d.y1 >= 0 &&
                 d.x2 <= 800 && d.y2 <= 600 && d.x2 > d.x1 && d.y2 > d.y1,
-                "invalid COCO FP16 detection in source coordinates");
+                "invalid COCO detection in source coordinates");
         person |= d.class_id == 0; vehicle |= d.class_id == 5;
     }
     require(person && vehicle, "COCO bus fixture did not detect both person and bus");
-    std::cout << "PASS COCO FP16 RKNN CPU/DMA/repeat equivalence: " << dma.detections.size()
+    std::cout << "PASS " << c.model_path << " RKNN CPU/DMA/repeat equivalence: " << dma.detections.size()
               << " detections, CPU infer=" << cpu.infer_ms << "ms, DMA infer=" << dma.infer_ms << "ms\n";
+}
+void hardwareChecks() {
+    auto c = cocoConfig();
+    rgaChecks(c);
+    cv::Mat bus = cv::imread("/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg"), image;
+    require(!bus.empty(), "missing installed bus.jpg fixture");
+    cv::resize(bus, image, {800,600});
+    checkDetector(c, image);
+    // 参考引擎始终请求两份 FP32 输出，覆盖 INT8 分数与 Runtime 反量化的对照。
+    c.model_path = std::string(YOLO_SOURCE_DIR) + "/../yolo_model_rknn/yolo26s_coco/yolo26s_coco_int8.rknn";
+    checkDetector(c, image);
 }
 }
 int main(int argc, char** argv) {

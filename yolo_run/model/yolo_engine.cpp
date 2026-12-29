@@ -144,27 +144,32 @@ public:
         input_attr.h_stride = 0; // 当前协商的高度 stride 等于模型高度，API 中 0 表示默认高度。
         std::cerr << "input RGB UINT8 NHWC: stride=" << stride << "x" << c.input_height
                   << ", DMA capacity=" << layout.min_capacity << ", pass_through=0\n";
-        // FP32 输出缓冲一次分配、逐帧复用。want_float=1 由 Runtime 处理 FP16/INT8 转换。
-        buffers.resize(io.n_output);
+        // 按逻辑输出预分配，逐帧复用。仅符合概率范围的 split 分数保留 INT8，
+        // 坐标和 E2E 输出仍由 Runtime 转成 FP32。输出下标以模型查询为准。
         outputs.resize(io.n_output);
         for (size_t i = 0; i < attrs.size(); ++i) {
-            buffers[i].resize(attrs[i].n_elems);
-            outputs[i] = {};
-            outputs[i].index = static_cast<uint32_t>(i);
-            outputs[i].want_float = 1;
-            outputs[i].is_prealloc = 1;
-            outputs[i].buf = buffers[i].data();
-            outputs[i].size = static_cast<uint32_t>(buffers[i].size() * sizeof(float));
-            if (c.output_interface == "split") {
-                if (attrs[i].dims[1] == 4 &&
-                    (c.num_classes != 4 || std::strncmp(attrs[i].name, "boxes", sizeof(attrs[i].name)) == 0))
-                    boxes_index = i;
-                else
-                    scores_index = i;
+            const auto& a = attrs[i];
+            const bool scores = c.output_interface == "split" && a.dims[1] == unsigned(c.num_classes) &&
+                (c.num_classes != 4 || std::strncmp(a.name, "scores", sizeof(a.name)) == 0);
+            auto& out = outputs[i];
+            out.index = static_cast<uint32_t>(i);
+            out.is_prealloc = 1;
+            if (scores && canRankInt8Scores(a)) {
+                scores_int8.resize(a.n_elems);
+                score_index = i;
+                out.want_float = 0;
+                out.buf = scores_int8.data();
+                out.size = a.n_elems;
+            } else {
+                auto& buffer = scores ? scores_fp32 : boxes;
+                buffer.resize(a.n_elems);
+                out.want_float = 1;
+                out.buf = buffer.data();
+                out.size = a.n_elems * sizeof(float);
             }
-            std::cerr << "output " << i << ": [1," << attrs[i].dims[1] << "," << attrs[i].dims[2] << "] "
-                      << get_type_string(attrs[i].type) << " zp=" << attrs[i].zp
-                      << " scale=" << attrs[i].scale << '\n';
+            std::cerr << "output " << i << ": [1," << a.dims[1] << "," << a.dims[2] << "] "
+                      << get_type_string(a.type) << " zp=" << a.zp << " scale=" << a.scale
+                      << " want_float=" << int(out.want_float) << '\n';
         }
     }
     ~Impl() {
@@ -277,13 +282,15 @@ public:
             result.rknn_run_ms = std::chrono::duration<double, std::milli>(ran - bound).count();
             result.output_get_ms = std::chrono::duration<double, std::milli>(got - ran).count();
             const auto post = std::chrono::steady_clock::now();
-            // Runtime 的 FP32 输出直接送入对应后处理，避免二次反量化。
             trace::Scope cpu(trace::Postprocess);
             if (config.output_interface == "e2e")
-                result.detections = decodeYolo26E2E(buffers.front(), input, config);
+                result.detections = decodeYolo26E2E(boxes, input, config);
+            else if (!scores_int8.empty())
+                result.detections = decodeYolo26Int8(boxes.data(), scores_int8.data(), attrs[score_index],
+                                                    input, config, postprocess_scratch);
             else
-                result.detections = decodeYolo26(buffers[boxes_index].data(), buffers[scores_index].data(),
-                                                attrs[boxes_index].dims[2], input, config, &postprocess_scratch);
+                result.detections = decodeYolo26(boxes.data(), scores_fp32.data(), boxes.size() / 4,
+                                                input, config, &postprocess_scratch);
             cpu.end();
             result.postprocess_ms = elapsed(post);
             NpuPerformance collected;
@@ -333,9 +340,10 @@ public:
     bool failed = false;                      // 绑定/执行失败后拒绝再次使用 engine。
     std::mutex mutex;
     std::vector<rknn_tensor_attr> attrs;
-    std::vector<std::vector<float>> buffers;
+    std::vector<float> boxes, scores_fp32;
+    std::vector<int8_t> scores_int8;
     std::vector<rknn_output> outputs;
-    size_t boxes_index = 0, scores_index = 1;
+    size_t score_index = 0;
 };
 YoloEngine::YoloEngine(const AppConfig &c, int core_mask, bool collect_perf, bool cpu_copy)
     : impl_(std::make_unique<Impl>(c, core_mask, collect_perf, cpu_copy)) {}

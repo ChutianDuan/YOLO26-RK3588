@@ -46,12 +46,14 @@ public:
         auto& channel = channels_[camera];
         if (channel.waiting) ++channel.stats.replaced;
         channel.waiting.emplace(DetectionJob{std::move(frame), camera, 0, now});
-        changed_.notify_all();
+        // 名额占满时由 finishResult 唤醒 Worker，末帧也能在 EOF 后派发。
+        if (channel.outstanding < channel.results.size()) work_ready_.notify_all();
     }
     void finishInput(int camera) {
         std::lock_guard<std::mutex> lock(mutex_);
         channels_[camera].input_finished = true;
-        changed_.notify_all();
+        channels_[camera].result_ready.notify_one();
+        work_ready_.notify_all();
     }
     bool wantsCrop(int camera, int local_id, double timestamp) {
         // 未提供调度时刻时，仅用本帧源时间作下界，避免混入其他时钟。
@@ -77,12 +79,12 @@ public:
             ++channel.stats.crop_replaced;
         }
         channel.crops.push_back(std::move(crop));
-        changed_.notify_all();
+        work_ready_.notify_all();
     }
     void finishCrops() {
         std::lock_guard<std::mutex> lock(mutex_);
         crops_finished_ = true;
-        changed_.notify_all();
+        work_ready_.notify_all();
     }
 
     std::optional<Job> take(int core) {
@@ -94,9 +96,9 @@ public:
             const bool crop_pending = !channels_[0].crops.empty() || !channels_[1].crops.empty();
             if (detectionFinished(core) && (!active_reid || (crops_finished_ && !crop_pending))) return {};
             if (active_reid && crop_pending && now < next_crop_ms_)
-                changed_.wait_for(lock, std::chrono::duration<double, std::milli>(next_crop_ms_ - now));
+                work_ready_.wait_for(lock, std::chrono::duration<double, std::milli>(next_crop_ms_ - now));
             else
-                changed_.wait(lock);
+                work_ready_.wait(lock);
         }
         return {};
     }
@@ -108,20 +110,20 @@ public:
     void finishCrop() {
         std::lock_guard<std::mutex> lock(mutex_);
         active_crop_.reset();
-        changed_.notify_all();
     }
     void complete(int camera, uint64_t order, Result result) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (cancelled_) return;
         auto& channel = channels_[camera];
         channel.results[order % channel.results.size()].emplace(std::move(result));
-        changed_.notify_all();
+        // 每路只有一个按序校正线程。后帧先完成时，等前帧入槽再唤醒它。
+        if (order == channel.next_result) channel.result_ready.notify_one();
     }
     std::optional<Result> takeResult(int camera) {
         std::unique_lock<std::mutex> lock(mutex_);
         auto& channel = channels_[camera];
         auto& slot = channel.results[channel.next_result % channel.results.size()];
-        changed_.wait(lock, [&] {
+        channel.result_ready.wait(lock, [&] {
             return cancelled_ || slot || (channel.input_finished && !channel.waiting && !channel.outstanding);
         });
         if (cancelled_ || !slot) return {};
@@ -132,8 +134,9 @@ public:
     }
     void finishResult(int camera) {
         std::lock_guard<std::mutex> lock(mutex_);
-        --channels_[camera].outstanding;
-        changed_.notify_all();
+        auto& channel = channels_[camera];
+        --channel.outstanding;
+        if (channel.waiting) work_ready_.notify_all();
     }
     void cancel() {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -142,8 +145,9 @@ public:
             channel.waiting.reset();
             channel.results = {};
             channel.crops.clear();
+            channel.result_ready.notify_one();
         }
-        changed_.notify_all();
+        work_ready_.notify_all();
     }
     Stats stats(int camera) {
         return snapshot(camera).stats;
@@ -157,6 +161,7 @@ public:
 
 private:
     struct Channel {
+        std::condition_variable result_ready;
         std::optional<DetectionJob> waiting;
         std::array<std::optional<Result>, 2> results;
         std::deque<Crop> crops;
@@ -232,7 +237,8 @@ private:
     }
 
     std::mutex mutex_;
-    std::condition_variable changed_;
+    // Worker 可领取的任务不同，独占模式按路绑定，且只有 Core 2 能取裁剪。
+    std::condition_variable work_ready_;
     std::array<Channel, 2> channels_;
     std::optional<std::pair<int, int>> active_crop_;
     int next_detection_ = 0, next_crop_ = 0;

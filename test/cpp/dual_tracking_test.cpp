@@ -201,12 +201,15 @@ void galleryAge() {
     require(!tookIdentity(2010) && !tookIdentity(2050) && tookIdentity(2051),
             "batch settlement time overrode the camera owner's active interval");
 
-    auto recentObservation = [](double timestamp, bool advanced = false) {
+    auto recentObservation = [](double timestamp, bool advanced = false, bool resample = false) {
         Associator ids;
         ids.observe(0, 1, 1000);
         const auto original = ids.apply({feature(0, 1, 1000, 0)}, 1100).at(0).global_id;
-        // The person stays visible but the box becomes too small for another OSNet sample.
+        // Later observations alone must not refresh a sample. Only the resample case adds a feature.
         for (double t : {1900., 2800., 3300.}) ids.observe(0, 1, t);
+        if (resample)
+            require(ids.apply({feature(0, 1, 3300, 0)}, 3400).at(0).global_id == original,
+                    "new appearance lost a valid binding");
         ids.observe(1, 7, timestamp);
         // Camera 0 may advance while camera 1's OSNet job is still pending.
         if (advanced) ids.observe(0, 1, 4050);
@@ -220,6 +223,7 @@ void galleryAge() {
     require(recentObservation(4000), "gallery excluded the exact 3 second sample boundary");
     require(!recentObservation(4001), "gallery kept a feature past its own expiry");
     require(!recentObservation(5500), "a later observation extended an expired gallery feature");
+    require(recentObservation(5500, false, true), "a fresh appearance did not extend the gallery lifetime");
     for (const double t : {3900., 4000., 4000.01}) {
         require(recentObservation(t) == (t <= 4000.) && recentObservation(t, true) == (t <= 4000.),
                 "a later small box changed the gallery decision for an earlier query");
@@ -260,6 +264,8 @@ void gating() {
     require(!normalize(invalid), "zero-norm embedding accepted");
     invalid[0] = std::numeric_limits<float>::infinity();
     require(!normalize(invalid), "nonfinite embedding accepted");
+    invalid[0] = 4;
+    require(normalize(invalid) && invalid[0] == 1, "incorrect L2 normalization");
     auto box = person(60, 60);
     box.visible_fraction = 0.49F;
     require(cropRegion(box, 200, 200).empty(), "severely clipped crop accepted");

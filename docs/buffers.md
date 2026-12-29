@@ -50,7 +50,7 @@ flowchart TD
 | MJPEG 解码面 | 每个 Surface 预留 `800 × 608 × 4 = 1,945,600 B` | 实际格式为 800 × 600 NV12，按 JPEG BT.601 全范围处理。UV 偏移为水平步长乘垂直步长，容量至少为该乘积的 3/2。每帧核对两项实际步长、偶数对齐与容量 |
 | 防抖灰度 | 单路按需 2 槽，每槽 320 × 240 NV12，115,200 B | [FrameStabilizer](../yolo_run/video/frame_stabilizer.cpp) 交替复用。CPU 借用 Y 平面，旧参考帧的 READ 区间覆盖下一次 LK 比对，停止时结束最后的访问 |
 | YOLO 输入 | 每个 YOLO Worker 一块 RGB 目标，首次使用时创建 | UINT8 NHWC，每行 `3 × w_stride` B。容量取 RGB 步长布局、模型原生 `size_with_stride` 和 `size` 的最大值。最后一个 `TensorInput.owner` 释放后才可重写 |
-| YOLO 输出 | 每个 Context 按输出张量元素数预分配 FP32 数组 | `want_float=1`、`is_prealloc=1`。后处理结束成对归还 Runtime 输出，交给跟踪的是独立的检测结果 |
+| YOLO 输出 | 每个 Context 独占预分配数组。符合[量化条件](../handbook/models.md#split-scores)的 split 分数保留 INT8，其余统一取 FP32 | `is_prealloc=1`。后处理完成并调用 `rknn_outputs_release` 后才能复用，跟踪只接收独立的检测结果 |
 | 显示或裁剪 BGR | 每个 [Renderer](../yolo_run/camera/common/live_media.h) 按需 2 槽，每槽 800 × 600 × 3 B | `cv::Mat` 借用映射。CPU 在 RW 区间内读写，调用 `finish()` 后终止访问。推流还需等同步 RGA 读完此图，双路预览另复制到拼接画布 |
 | 行人 RGB | ReID 开启时每路固定 10 个 CPU 槽，每张 128 × 256 × 3 B | 最多 8 张等待，另有写入和执行各 1 张。调小 `osnet_queue_depth` 不缩减池。任务和 [OSNet](../yolo_run/model/osnet_engine.cpp) 的 `active_crop` 均归还后可重用 |
 | 编码输入与输出 | 单路推流预分配 3 个 NV12 输入，另有 2 MiB 压缩输出 DMA-BUF 和预留 2 MiB 的 CPU 码流数组 | 输入可见 800 × 600，步长 800 × 608，单槽 729,600 B，BT.601 有限范围。输入槽等编码和本轮写出完成后归还，CPU 数组在下次编码时复用 |

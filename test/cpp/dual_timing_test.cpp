@@ -57,6 +57,39 @@ void pairing() {
     const auto skew = sync.stats().skew.summary();
     require(skew.at("count") == 2 && skew.at("p50") == 1.0 && skew.at("p99") == 10.0,
             "skew histogram counts rejected candidates");
+
+    FramePairer tie(10);
+    tie.put(1, packet(140, 1));
+    tie.put(0, packet(145, 1));
+    tie.put(1, packet(150, 2));
+    const auto earlier = tie.take(151);
+    require(earlier && earlier->at(1).stamp.timestamp_ms == 140 && tie.waiting(1) == 1,
+            "equal gaps did not retain the earlier candidate");
+    auto late = packet(146, 2);
+    late.stamp.arrival_ms = 199;
+    tie.put(0, std::move(late));
+    require(!tie.take(200) && tie.take(201) && !tie.take(202),
+            "earlier arrival must bound the pair wait even if its source timestamp is later");
+
+    FramePairer drift(10);
+    for (int i = 0; i < 16; ++i) {
+        const double left = 1000 + i * 60, right = left + i;
+        drift.put(1, packet(right, i));
+        drift.put(0, packet(left, i));
+        const auto pair = drift.take(right + 51);
+        require(bool(pair) == (i <= 10) && (!pair || (pair->at(0).stamp.timestamp_ms == left &&
+                pair->at(1).stamp.timestamp_ms == right)) && !drift.take(right + 51),
+                "drift changed source times or reused an expired frame");
+    }
+    require(drift.stats().matched == 11 && drift.stats().max_skew_ms == 10 &&
+            drift.stats().dropped == std::array<uint64_t, 2>{5, 5}, "drift drop accounting");
+    FramePairer eof(10);
+    eof.put(1, packet(520, 1));
+    eof.put(0, packet(521, 1));
+    require(!eof.take(522), "premature match before EOF");
+    eof.finish(1);
+    require(eof.take(522) && !eof.take(523), "EOF did not flush the last eligible pair");
+
     FramePairer cancelled(0);
     cancelled.put(1, packet(1, 1));
     cancelled.cancel();
@@ -112,12 +145,19 @@ void queues() {
             "stale frame admitted or channel starved");
     shared.putFrame(0, 12, 3);
     const auto c = take(2, 4);
+    require(c.camera == 0 && c.order == a.order + 1, "shared worker changed dispatch order");
     shared.putFrame(0, 13, 5);
     require(!shared.tryTake(0, 6) && shared.snapshot(0).outstanding == 2,
             "exceeded outstanding detection credit");
     shared.complete(0, c.order, c.frame);
+    auto first = std::async(std::launch::async, [&] { return shared.takeResult(0); });
+    shared.complete(1, b.order, b.frame);
+    require(shared.takeResult(1) == 21, "late result blocked the other tracker");
+    shared.finishResult(1);
+    const bool waited = first.wait_for(std::chrono::milliseconds(10)) == std::future_status::timeout;
     shared.complete(0, a.order, a.frame);
-    require(shared.takeResult(0) == 11, "out-of-order correction");
+    if (first.wait_for(std::chrono::seconds(1)) != std::future_status::ready) shared.cancel();
+    require(waited && first.get() == 11, "out-of-order correction or missing tracker wakeup");
     shared.finishResult(0);
     require(shared.takeResult(0) == 12, "correction skipped a sequence");
     shared.finishResult(0);
@@ -138,11 +178,43 @@ void queues() {
     shared.cancel();
     require(consumer.wait_for(std::chrono::seconds(1)) == std::future_status::ready && !consumer.get(),
             "cancellation failed to unblock correction");
+    require(!shared.take(0) && !shared.takeResult(0), "cancelled work was still accessible");
 
     Scheduler dedicated(false, false);
     dedicated.putFrame(1, 123, 1);
     require(!dedicated.wantsCrop(1, 1, 1) && !dedicated.tryTake(0, 2) && !dedicated.tryTake(2, 2) &&
             dedicated.tryTake(1, 2), "dedicated schedule or disabled ReID misrouted a job");
+}
+
+// 两个名额占满后再到的末帧必须等校正归还名额，且不能依赖下一帧来唤醒。
+void drainAtCapacity() {
+    for (bool shared : {false, true}) {
+        Scheduler scheduler(shared, true);
+        for (int i = 0; i < 2; ++i) {
+            scheduler.putFrame(0, i, 0);
+            require(scheduler.tryTake(0, 1).has_value(), "failed to occupy a detection slot");
+        }
+        scheduler.putFrame(0, 2, 2);
+        scheduler.finishInput(0);
+        scheduler.finishInput(1);
+        auto worker = std::async(std::launch::async, [&] { return scheduler.take(0); });
+        scheduler.complete(0, 0, 0);
+        require(scheduler.takeResult(0) == 0, "missing first result");
+        const bool full = worker.wait_for(std::chrono::milliseconds(10)) == std::future_status::timeout;
+        scheduler.finishResult(0);
+        if (worker.wait_for(std::chrono::seconds(1)) != std::future_status::ready) scheduler.cancel();
+        const auto last = worker.get();
+        require(full && last && std::get<Scheduler::DetectionJob>(*last).frame == 2,
+                "credit release failed to dispatch the final frame");
+        scheduler.complete(0, 2, 2);
+        scheduler.complete(0, 1, 1);
+        for (int i : {1, 2}) {
+            require(scheduler.takeResult(0) == i, "wrapped result slot lost ordering");
+            scheduler.finishResult(0);
+        }
+        scheduler.finishCrops();
+        require(!scheduler.takeResult(0) && !scheduler.take(0) && !scheduler.take(2), "EOF did not drain");
+    }
 }
 
 void osnetDispatch() {
@@ -288,7 +360,8 @@ void accounting() {
             stats.corrected(id, d, 0.77);
             const auto event = stats.detectionEvent(id, d, {}, {}, d.detected_ms, d.detected_ms + 0.77);
             require(event.at("counted") == (index >= 0 && index < 30) && event.at("detections").empty() &&
-                    event.at("pair_skew_ms") == 1.2, "zero-detection event window or timing changed");
+                    event.at("pair_id") == stamp.pair_id && event.at("pair_skew_ms") == 1.2,
+                    "zero-detection event window or timing changed");
         }
     }
     const auto expire = [&](size_t n) {
@@ -297,14 +370,19 @@ void accounting() {
     auto producer = std::async(std::launch::async, expire, 2);
     expire(1);
     producer.get();
-    const auto full = stats.summary(options, "duration", "", 0, {}, {});
+    const FramePairer::Stats pairing{{2, 3}, 30, 9.5};
+    const auto full = stats.summary(options, "duration", "", 0, {}, pairing);
+    require(full.at("frame_sync").at("matched_pairs") == 30 && full.at("frame_sync").at("max_skew_ms") == 9.5 &&
+            full.at("channels").at(0).at("sync_dropped") == 2 &&
+            full.at("channels").at(1).at("sync_dropped") == 3, "summary lost pair statistics");
     require(full.at("channels").at(0).at("crop_before_resize_expired") == 300000 &&
             full.at("channels").at(1).at("crop_before_resize_expired") == 0,
             "concurrent tracker and crop expiry counts disagreed");
     require(full.at("thresholds_passed") && full.at("full_window"),
             "valid completed window failed");
     for (const auto& channel : full.at("channels")) {
-        require(channel.at("capture_fps") == 30.0 && channel.at("detection_fps") == 30.0 &&
+        require(channel.at("valid_source_frames") == 30 && channel.at("inferred") == 30 &&
+                channel.at("corrected") == 30 && channel.at("capture_fps") == 30.0 && channel.at("detection_fps") == 30.0 &&
                 channel.at("prediction_fps") == 15.0 && channel.at("output_fps") == 30.0 &&
                 channel.at("detection_drop_rate") == 0.0 && channel.at("preview_frames") == 32 &&
                 channel.at("stage_ms").at("rknn").at("p99") == 35.1 &&
@@ -429,6 +507,7 @@ int main() {
     try {
         pairing();
         queues();
+        drainAtCapacity();
         osnetDispatch();
         osnetQueue();
         accounting();

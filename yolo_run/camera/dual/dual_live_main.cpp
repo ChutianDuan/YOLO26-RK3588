@@ -104,31 +104,22 @@ int main(int argc, char** argv) {
         options.reid = toggle(get("--reid", "on"));
         options.preview = toggle(get("--preview", "off"));
         options.osnet_model = get("--osnet-model", options.osnet_model.lexically_normal().string());
-        if (const auto it = args.find("--osnet-interval-ms"); it != args.end()) {
+        // 这里只解析完整整数。OSNet 范围由 runDualLive 在创建输出和设备前统一检查。
+        auto readUnsigned = [&](const std::string& key, unsigned& value) {
+            const auto it = args.find(key);
+            if (it == args.end()) return;
             const auto& text = it->second;
             const auto end = text.data() + text.size();
-            const auto parsed = std::from_chars(text.data(), end, options.osnet_interval_ms);
+            const auto parsed = std::from_chars(text.data(), end, value);
             if (parsed.ec != std::errc() || parsed.ptr != end)
-                throw std::invalid_argument("--osnet-interval-ms must be an integer between 20 and 500");
-            yolo::live::checkedOsnetIntervalMs(options.osnet_interval_ms);
-        }
-        if (const auto it = args.find("--osnet-queue-depth"); it != args.end()) {
-            const auto& text = it->second;
-            const auto end = text.data() + text.size();
-            const auto parsed = std::from_chars(text.data(), end, options.osnet_queue_depth);
-            if (parsed.ec != std::errc() || parsed.ptr != end)
-                throw std::invalid_argument("--osnet-queue-depth must be an integer between 1 and 8");
-            yolo::live::checkedOsnetQueueDepth(options.osnet_queue_depth);
-        }
+                throw std::invalid_argument(key + " must be a nonnegative integer");
+        };
+        readUnsigned("--osnet-interval-ms", options.osnet_interval_ms);
+        readUnsigned("--osnet-queue-depth", options.osnet_queue_depth);
+        readUnsigned("--web-fps", options.web_fps);
+        if (options.web_fps > 30) throw std::invalid_argument("--web-fps must be between 0 and 30");
         if (options.reid && !fs::is_regular_file(options.osnet_model))
             throw std::runtime_error("OSNet model unavailable: " + options.osnet_model.string());
-        if (const auto it = args.find("--web-fps"); it != args.end()) {
-            const auto& text = it->second;
-            const auto end = text.data() + text.size();
-            const auto parsed = std::from_chars(text.data(), end, options.web_fps);
-            if (parsed.ec != std::errc() || parsed.ptr != end || options.web_fps > 30)
-                throw std::runtime_error("--web-fps must be an integer between 0 and 30");
-        }
         options.warmup_seconds = seconds(get("--warmup-seconds", "0"));
         options.benchmark_seconds = seconds(get("--benchmark-seconds", "0"));
         if (const auto it = args.find("--sync-tolerance-ms"); it != args.end()) {

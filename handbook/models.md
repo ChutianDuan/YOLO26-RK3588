@@ -46,10 +46,16 @@ flowchart LR
   P --> G["OSNet 与跨镜关联"]
 ```
 
-1. [YoloEngine](../yolo_run/model/yolo_engine.cpp)检查配置，再用 `rknn_query` 校验输入输出数量、布局、类型和 INT8 非对称仿射参数。按 native stride 和容量分配 DMA-BUF。输入租约覆盖 RGA 写入、RKNN 使用和输出读取，注册对象撤销后底层 FD 才能回收。应用提供 RGB UINT8，归一化由模型完成。输出统一设 `want_float=1`，沿用预分配缓冲，后处理完成或抛异常都会调用 `rknn_outputs_release`。
+1. [YoloEngine](../yolo_run/model/yolo_engine.cpp)通过 `rknn_query` 校验输入输出数量、布局、类型和 INT8 仿射参数。按 native stride 和容量分配 DMA-BUF。应用提交 RGB UINT8，由模型归一化。输入租约覆盖 RGA 写入与 RKNN 推理，注册撤销后才能回收分配。输出预分配并复用，后处理抛异常时也会调用 `rknn_outputs_release`。
 2. [split 解码](../yolo_run/model/yolo_postprocess.cpp)先按各候选的最高类别分数选前 300，再给这些候选的类别组合排序、保留前 300。并列分数保持原次序。同一位置可以保留多个类别。框为填充后图像上的 `xyxy`，分数已经过 sigmoid。候选数为步长 8、16、32 三层网格数之和。此路径无 DFL、二次 sigmoid 或 NMS。
 3. E2E 只接受显式 `output_interface: e2e`、640×640 等比填充、80 类和已核验的单输出签名。每行是 `x1,y1,x2,y2,score,class_id`。过滤非有限数、越界类别、非整数类别、低分和退化框，保持图内 Top-K 顺序。图内含 CPU 算子，不能据此认定为全 NPU 推理。两种配置误配将拒绝运行。
 4. 两条路径都按实际取整后的横纵比例还原坐标，例如 $x=(x_{model}-pad_x)/scale_x$。裁切前后面积比进入 ReID 质量门控。阈值采用 `class_conf_thresholds[class_id]`，空表或该项为 `-1` 时回退到 `conf_threshold`。
+
+<a id="split-scores"></a>
+
+**哪些分数可以直接比较 INT8？** 对紧凑的 split 分数张量，只有非对称仿射量化满足 `zp = -128`、`scale > 0` 且 `255 × scale ≤ 1` 时，才请求 `want_float=0`。此时 `(q - zp) × scale` 单调递增，所有取值都在 [0, 1] 内。先在 INT8 上按类别取最大值，再把候选最大值和入选候选的各类分数还原为浮点。其余分数、框坐标及 E2E 输出都由 Runtime 转为 FP32。
+
+两轮排序前只跳过低于所有阈值的项。类别各自的阈值仍在第二轮 Top-K 后应用。即便只有一个候选入选，第二轮也允许它贡献多个类别。见[分数与排序回归](../test/cpp/dual_live_test.cpp)和[实板 FP32 对照](../test/cpp/coco_model_test.cpp)。
 
 ```bash
 img=/opt/rockchip/src/rknn_model_zoo/examples/yolo26/model/bus.jpg

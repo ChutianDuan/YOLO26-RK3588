@@ -50,19 +50,16 @@ def main(binary: str, benchmark: str) -> None:
             rejected([*command, "--config", str(project / "configs/models/coco_e2e.yaml")], "COCO640 split")
             rejected([*command, "--model", str(root / "missing.rknn")], "YOLO model unavailable")
             rejected([*command, "--model"], "missing value")
-        for value in ("-1", "31", "2.5", "NaN", "0junk", "4294967296"):
-            rejected([*common, "--web-fps", value], "--web-fps")
-        rejected([*common, "--web-fps", "1", "--web-fps", "2"], "duplicate option")
-        for value in ("-1", "0", "19", "501", "20.0", "NaN", "47ms", "4294967296"):
-            rejected([*common, "--osnet-interval-ms", value], "--osnet-interval-ms")
-        rejected([*common, "--osnet-interval-ms", "20", "--osnet-interval-ms", "40"], "duplicate option")
-        for value in ("20", "47", "500"):
-            rejected([*common, "--osnet-interval-ms", value], "empty replay manifest")
-        for value in ("-1", "0", "9", "1.0", "2x", "4294967296"):
-            rejected([*common, "--osnet-queue-depth", value], "--osnet-queue-depth")
-        rejected([*common, "--osnet-queue-depth", "2", "--osnet-queue-depth", "3"], "duplicate option")
-        for value in ("1", "3", "8"):
-            rejected([*common, "--osnet-queue-depth", value], "empty replay manifest")
+        for option, valid, invalid in (
+            ("--web-fps", ("0", "8", "30"), ("31", "2.5", "0junk")),
+            ("--osnet-interval-ms", ("20", "47", "500"), ("0", "19", "501", "20.0", "47ms")),
+            ("--osnet-queue-depth", ("1", "3", "8"), ("0", "9", "1.0", "2x")),
+        ):
+            for value in ("", "-1", "NaN", "4294967296", *invalid):
+                rejected([*common, option, value], option)
+            rejected([*common, option, valid[0], option, valid[-1]], "duplicate option")
+            for value in valid:
+                rejected([*common, option, value], "empty replay manifest")
         rejected([*common, "--sync-tolerance-ms", "-1"], "--sync-tolerance-ms")
         rejected([*common, "--sync-tolerance-ms", "nan"], "--sync-tolerance-ms")
         rejected([*common, "--schedule", "mixed"], "shared or dedicated")
@@ -72,7 +69,6 @@ def main(binary: str, benchmark: str) -> None:
         rejected([binary, "--device", "/dev/null", "--replay", str(source)], "exactly two")
         os.environ["DISPLAY"] = os.environ["WAYLAND_DISPLAY"] = ""
         rejected([*common, "--preview", "on"], "preview needs a graphical session")
-        rejected([*common, "--web-fps", "30"], "empty replay manifest")
         info = {"type": "mjpeg_fixture", "width": 640, "height": 480}
         source.write_text(json.dumps(info) + "\n", encoding="utf-8")
         rejected(common, "800x600 MJPEG")
